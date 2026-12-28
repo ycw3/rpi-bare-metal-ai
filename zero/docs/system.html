@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Step through how a small Unix-like system for the Raspberry Pi Zero W works: key presses, fork and exec, system calls, switching between programs, the SD card and crashes, with the source beside each step.">
+<title>How programs run</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@700&display=swap">
+<style>
+/*STYLE*/
+.top{padding-bottom:20px}
+.tabs{grid-template-columns:repeat(auto-fit,minmax(min(150px,46%),1fr))}.tabs button{border-radius:10px}
+.mode{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;font-size:14px;text-align:center}
+.mode span{padding:7px 2px;border-radius:6px;background:var(--mist);color:var(--mut)}
+.mode .on{background:var(--berry);color:#fff;font-weight:600}
+#who{margin:8px 0 14px;font-size:15px}
+.pi h4{margin:0;font-size:14px;font-weight:400;color:var(--mut)}
+.procs{list-style:none;margin:4px 0 14px;padding:0;font-size:14px}
+.procs li{display:grid;grid-template-columns:7em minmax(0,1fr);gap:10px;padding:6px 10px;border-top:1px solid var(--line)}
+.procs li:last-child{border-bottom:1px solid var(--line)}
+.procs b{font:600 13px/1.6 var(--mono)}.procs .run{background:var(--hl)}.procs .off{color:var(--mut)}
+.pi dl{margin:0 0 14px}#extra dd{font-family:var(--mono);font-size:13px}
+.term{background:#000;color:#d0d0d0;border:8px solid #2b2b2e;border-radius:8px;margin-top:4px;padding:8px 10px;font-size:13px;line-height:1.5;min-height:92px;white-space:pre-wrap;overflow-wrap:anywhere}
+.bits{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}.bits div{flex:1 1 90px;background:#1c1c1f;border-radius:8px;padding:8px 12px}
+.bits b{display:block;font:600 20px/1.3 var(--mono);color:#ff92b0}.bits span{font-size:14px;color:#cfcfd2}
+.who{display:grid;grid-template-columns:minmax(230px,300px) minmax(0,1fr);gap:32px;margin-top:24px;align-items:start}
+.who .ctl{width:auto}.who input[type=text]{width:100%;height:48px;font-size:18px;text-align:start;padding:0 12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{background:#1c1c1f;color:#fff;border-radius:8px;padding:0 12px;font-size:14px}
+.lab .verdict{font-size:17px;border-top:1px solid #3a3a40;padding-top:12px;margin-top:14px;color:#fff}
+@media(max-width:639px){.who{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header class="band top"><div class="in">
+<h1>From a key press to a running program</h1>
+<p>Part 2 of the walkthrough. <a href="../">Part 1</a> followed a letter to the screen in the first version of the kernel. This one covers <a href="https://github.com/ycw3/rpi-bare-metal-ai">the system as it is now</a>: many programs, each with memory of its own, files, and a shell. Pick a journey and step through it with the buttons or the arrow keys.</p>
+<div class="tabs" id="tabs"></div>
+</div></header>
+
+<main>
+<section class="band" id="tool"><div class="in grid" id="grid">
+<nav class="flow" aria-label="Steps"><p>Indented steps are part of the one above.</p><ol id="list"></ol></nav>
+<div class="code"><header><a id="file" href="#"></a><span id="where"></span><button class="grow" data-for="code" aria-label="Expand the code">Expand</button></header><pre id="src" tabindex="0" aria-label="Source code"></pre></div>
+<div class="say"><div class="nav"><button id="prev">Back</button><button id="next">Next</button><span id="count"></span></div>
+<div aria-live="polite"><h3 id="title"></h3><p id="text"></p></div></div>
+<div class="pi"><div class="mode" id="mode" aria-hidden="true"><span>Program</span><span>Kernel</span><span>Interrupt</span><span>Asleep</span></div>
+<p id="who"></p>
+<div id="plist"><h4>Processes that matter here</h4><ul class="procs" id="procs"></ul></div><dl id="extra"></dl>
+<div id="screen"><h4>On the screen</h4><pre class="term" id="term"></pre></div></div>
+</div></section>
+
+<section class="band mist split"><div class="in">
+<h2>Calls go down, interrupts come up</h2>
+<p>A program can only reach the kernel through one instruction, <code>svc</code>. From there, everything is either about processes or about files, and the kernel only reaches the hardware through the drivers. The red arrows go the other way. Nobody calls them: the timer starts them, whatever else is going on.</p>
+<div class="scroll"><svg viewBox="0 0 1100 632" role="img" aria-label="Programs call the C library, which enters the kernel through svc. The kernel is divided into processes and files, which use the drivers below hal.h. Interrupts from the timer travel upwards, to the processes and through the keyboard driver to the terminal.">
+<defs><marker id="ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--ink)"/></marker><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--acc)"/></marker></defs>
+<rect x="90" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="165.0" y="28" text-anchor="middle" class="m">sh</text><text x="165.0" y="46" text-anchor="middle">user/sh.c</text>
+<rect x="270" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="345.0" y="28" text-anchor="middle" class="m">cat</text><text x="345.0" y="46" text-anchor="middle">user/cat.c</text>
+<rect x="450" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="525.0" y="28" text-anchor="middle" class="m">count</text><text x="525.0" y="46" text-anchor="middle">user/count.c</text>
+<rect x="630" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="705.0" y="28" text-anchor="middle" class="m">yours</text><text x="705.0" y="46" text-anchor="middle">user/*.c</text>
+<path d="M165 56V86" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M345 56V86" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M525 56V86" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M705 56V86" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<rect x="90" y="88" width="690" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="435.0" y="108" text-anchor="middle" class="m">the C library</text><text x="435.0" y="126" text-anchor="middle">printf, malloc, fopen, and user/lib/syscalls.c</text>
+<path d="M0 172H1100" stroke="var(--acc)" stroke-width="2" stroke-dasharray="7 6"/><text x="0" y="162" class="m" style="fill:var(--acc)">svc</text><text x="0" y="142">user/</text><text x="0" y="194">kernel/</text>
+<path d="M435 136V206" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="447" y="196" text-anchor="start">the only way in</text>
+<rect x="90" y="208" width="980" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="580.0" y="228" text-anchor="middle" class="m">trap_handler()</text><text x="580.0" y="246" text-anchor="middle">trap.c, syscall.c</text>
+<path d="M135 256V304" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="147" y="286" text-anchor="start">fork, exec, wait</text>
+<path d="M700 256V304" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="712" y="286" text-anchor="start">open, read, write</text>
+<rect x="90" y="306" width="190" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="185.0" y="326" text-anchor="middle" class="m">processes</text><text x="185.0" y="344" text-anchor="middle">process.c, elf.c</text>
+<rect x="330" y="306" width="740" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="700.0" y="326" text-anchor="middle" class="m">open files</text><text x="700.0" y="344" text-anchor="middle">file.c</text>
+<path d="M135 354V402" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="147" y="384" text-anchor="start">memory</text>
+<rect x="90" y="404" width="130" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="155.0" y="424" text-anchor="middle" class="m">page tables</text><text x="155.0" y="442" text-anchor="middle">mmu.c, pages.c</text>
+<path d="M410 354V402" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M600 354V402" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M790 354V402" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M985 354V402" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<rect x="330" y="404" width="160" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="410.0" y="424" text-anchor="middle" class="m">pipes</text><text x="410.0" y="442" text-anchor="middle">pipe.c</text>
+<rect x="520" y="404" width="160" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="600.0" y="424" text-anchor="middle" class="m">terminal</text><text x="600.0" y="442" text-anchor="middle">tty.c, screen.c</text>
+<rect x="710" y="404" width="160" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="790.0" y="424" text-anchor="middle" class="m">files in RAM</text><text x="790.0" y="442" text-anchor="middle">ramfs.c</text>
+<rect x="900" y="404" width="170" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="985.0" y="424" text-anchor="middle" class="m">SD card files</text><text x="985.0" y="442" text-anchor="middle">fatfs.c, FatFs</text>
+<path d="M0 500H1100" stroke="var(--acc)" stroke-width="2" stroke-dasharray="7 6"/><text x="0" y="490" class="m" style="fill:var(--acc)">hal.h</text><text x="0" y="522">board/</text>
+<rect x="90" y="572" width="190" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="185.0" y="592" text-anchor="middle" class="m">timer</text><text x="185.0" y="610" text-anchor="middle">timer.c, interrupts.c</text>
+<rect x="330" y="572" width="160" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="410.0" y="592" text-anchor="middle" class="m">USB keyboard</text><text x="410.0" y="610" text-anchor="middle">usb_controller.c</text>
+<rect x="520" y="572" width="160" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="600.0" y="592" text-anchor="middle" class="m">HDMI, serial</text><text x="600.0" y="610" text-anchor="middle">framebuffer.c, uart.c</text>
+<rect x="900" y="572" width="170" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="985.0" y="592" text-anchor="middle" class="m">SD card</text><text x="985.0" y="610" text-anchor="middle">sdcard.c</text>
+<path d="M640 452V570" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="650" y="540" text-anchor="start">prints</text>
+<path d="M985 452V570" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="995" y="540" text-anchor="start">blocks</text>
+<path d="M250 572V358" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/><text x="240" y="470" text-anchor="end">your turn</text><text x="240" y="487" text-anchor="end">is over</text>
+<path d="M280 596H327" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<path d="M410 572V526H560V456" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/><text x="420" y="558" text-anchor="start">keys</text>
+</svg></div>
+</div></section>
+
+<section class="band lab"><div class="in">
+<h2>One address, two programs</h2>
+<p>These are the real page tables of two copies of <code>count</code> that were running at the same time. Pick an address, and see what the MMU makes of it for each of them.</p>
+<div class="who">
+<div class="ctl"><label for="addr">Address<input id="addr" type="text" value="0x40000014" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<div class="chips" id="chips"></div>
+<div class="seg" id="seg"></div></div>
+<div><div class="bits" id="bits"></div><div class="math" id="math"></div><p class="verdict" id="verdict" aria-live="polite"></p></div>
+</div></div></section>
+
+<section class="band try"><div class="in">
+<h2>Now make it yours</h2>
+<div class="two">
+<div><h3>Catch a key press</h3>
+<p>Run <code>make debug</code> in one terminal and <code>make gdb</code> in a second one, and type:</p>
+<pre>break tty_key_typed
+continue</pre>
+<p style="margin-top:14px">Once the shell's prompt is there, press l in the QEMU window. The kernel stops, and <code>bt</code> shows how it got there. This is real output, shortened. The last line is where the kernel was entered:</p>
+<pre>#0  tty_key_typed (c=108 'l')  tty.c:37
+#1  type                       keyboard.c:83
+#2  handle_report              keyboard.c:108
+#3  keyboard_tick              keyboard.c:132
+#4  interrupts_dispatch        interrupts.c:27
+#5  trap_handler               trap.c:73
+#6  trap_common                vectors.S:45</pre>
+<p style="margin-top:14px"><code>handle_alarm()</code> and <code>tick()</code> are missing, because the compiler turned their last call into a jump. Other good places to stop: <code>process_fork</code>, <code>pipe_write</code>, <code>process_end</code>.</p></div>
+<div><h3>Break something on purpose</h3>
+<p>Line numbers are for the version on this page. Undo your changes with <code>git restore .</code></p>
+<ul>
+<li><b>Forget to close a pipe</b><code>sh.c</code> line <!--LINE user/sh.c         if (fds[1] != 1)-->: delete the <code>if</code> and the <code>close(fds[1])</code> below it. Now <code>cat /welcome.txt | wc</code> hangs until you press Ctrl-C, because the shell itself could still write to the pipe.</li>
+<li><b>No more turns</b><code>process.c</code> line <!--LINE kernel/process.c     if (turn_is_over)-->: delete the <code>if</code> and the line below it. In <code>count &amp; count</code>, the second one now has to wait until the first is done.</li>
+<li><b>Trust every program</b><code>syscall.c</code> line <!--LINE kernel/syscall.c     if (start < USER_START-->: on the line below it, change <code>false</code> to <code>true</code>. Then <code>posixtest /tmp</code>, which passes bad addresses on purpose, takes the whole kernel down.</li>
+</ul></div>
+</div>
+<p style="margin-top:28px"><a href="https://github.com/ycw3/rpi-bare-metal-ai/blob/main/zero/STAGES.md">STAGES.md</a> goes through the same code in the order in which it was built.</p>
+</div></section>
+</main>
+
+<script>{
+const D=/*DATA*/;
+const $=id=>document.getElementById(id),esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+
+// The journeys. Each step has:
+//   t, c   a title, and the function it is in
+//   f, l   the file and lines to show; build.py finds the lines by their text
+//   d      how deep it is in the list
+//   m, w   what the CPU is doing (u = program, k = kernel, i = interrupt, z = asleep), and
+//          for whom
+//   p      the processes and what they are doing
+//   e, o   anything else worth showing, and what is on the screen
+//   x      the explanation
+const J=[
+{id:'start-up',n:'Start up',s:'From kernel_main to a prompt',steps:[
+{t:'The kernel starts, as before',c:'kernel_main()',f:'kernel/main.c',l:[["void kernel_main(void)", "    bool have_screen = screen_init(&screen);"]],d:0,m:'k',w:'the kernel, alone',p:'',x:'Serial port, LED and screen come first, as in Part 1. One line is new: trap_init() tells the CPU where to go when something goes wrong. It runs first, so that any crash after it gets reported.'},
+{t:'Draw the map of memory',c:'mmu_init()',f:'arch/mmu.c',l:[["void mmu_init(uintptr_t ram_end)", "    mmu_enable(kernel_table);"]],d:1,m:'k',w:'the kernel, alone',p:'',e:{'RAM':'448 MB'},x:'Builds a table that says, for every address, which memory it means and what is allowed there. For the kernel, everything stays where it was. But page 0 is left out, so a null pointer is caught, and the kernel\u2019s code becomes read-only.'},
+{t:'Turn on the MMU',c:'mmu_enable()',f:'arch/cpu.S',l:[["    mov     r1, #1", "    pop     {r4, pc}"]],d:2,m:'k',w:'the kernel, alone',p:'',e:{'MMU and data cache':'on'},x:'From the last mcr on, every address the CPU uses goes through the table. If anything about the table were wrong, this is where the Pi would freeze. The data cache comes on at the same moment, which makes everything much faster.'},
+{t:'Find the SD card and the keyboard',c:'kernel_main()',f:'kernel/main.c',l:[["    int error = fatfs_mount();", "    usb_init();"]],d:0,m:'k',w:'the kernel, alone',p:'',e:{'/sd':'the SD card','Keyboard':'found'},x:'Both drivers have to wait for their hardware a lot. That\u2019s fine for now, because nothing else is running yet.'},
+{t:'Fill the file system',c:'kernel_main()',f:'kernel/main.c',l:[["    files_init();", "        panic(\"could not start /bin/init: error %d\", -pid);"]],d:0,m:'k',w:'the kernel, alone',p:'',x:'The programs are inside kernel.img, packed in an archive. tar_unpack() turns it into files in memory, such as /bin/sh. Then the kernel starts exactly one program: /bin/init.'},
+{t:'Make the first process',c:'process_start_first()',f:'kernel/process.c',l:[["    uint32_t *table = page_tables[first - processes];", "        return error;"], ["    // Descriptors 0, 1 and 2 are the program's input, output and error output.", "    return first->pid;"]],d:1,m:'k',w:'the kernel, alone',p:'1 init ready',x:'Loads the program into memory of its own, and opens the console three times: as input, output and error output. That is why every program finds those as 0, 1 and 2. All later processes inherit them.'},
+{t:'Fake an interruption',c:'prepare_kernel_stack()',f:'kernel/process.c',l:[["static void prepare_kernel_stack(struct process *p, const struct trap_frame *frame)", "}"]],d:2,m:'k',w:'the kernel, alone',p:'1 init ready',x:'The kernel only knows how to go back to a process that was interrupted. So a new one gets a stack that looks as if it had been interrupted just before its first instruction. \u201cGoing back\u201d to it is what starts it.'},
+{t:'Become the idle process',c:'process_run()',f:'kernel/process.c',l:[["void process_run(void)", "}"]],d:1,m:'k',w:'the idle process',p:'1 init ready|2 usb ready',x:'kernel_main() never returns. It ends in this loop, which switches to a process that is ready. It only gets past switch_to_next() when there is none, and then the CPU sleeps until the next interrupt.'},
+{t:'Enter user mode for the first time',c:'trap_return',f:'arch/vectors.S',l:[[".global trap_return", "    rfeia   sp!                     // \"return from exception\": pops pc and cpsr"]],d:2,m:'k',w:'the kernel, for init[1]',p:'1 init runs|2 usb ready',x:'Loads all registers from that made-up stack. The last instruction, rfeia, sets the address to continue at and the CPU mode in one go. The mode it finds there is user mode, in which the kernel\u2019s memory is off limits.'},
+{t:'init starts a shell',c:'main()',f:'user/init.c',l:[["    printf(\"\\nWelcome! Type \\\"help\\\" for a list of commands.\\n\");", "            ;"]],d:3,m:'u',w:'init[1]',p:'1 init runs|2 usb waits for time to pass',o:['Welcome! Type "help" for a list of commands.'],x:'This is an ordinary C program. It makes a copy of itself with fork(), and the copy turns itself into the shell with execve(). Then init waits. If the shell ever ends, it starts another.'},
+{t:'Everyone waits',c:'process_run()',f:'kernel/process.c',l:["        cpu_wait_for_interrupt(); // back here, so nothing can run for now"],d:0,m:'z',w:'nothing: the CPU is asleep',p:'1 init waits for its child|2 usb waits for time to pass|3 sh waits for a key',o:['Welcome! Type "help" for a list of commands.','/$ _'],x:'The shell has printed its prompt and wants a line of text. There isn\u2019t one, so no process is ready, and the idle process puts the CPU to sleep. The next journey wakes it up.'}]},
+
+{id:'press-a-key',n:'Press a key',s:'From the USB keyboard to the shell',steps:[
+{t:'Everything is asleep',c:'process_run()',f:'kernel/process.c',l:[["        cpu_wait_for_interrupt(); // back here, so nothing can run for now", "        cpu_interrupts_allow();"]],d:0,m:'z',w:'nothing: the CPU is asleep',p:'1 init waits for its child|2 usb waits for time to pass|3 sh waits for a key',o:['/$ _'],x:'You press the l key. Nothing happens. A USB keyboard can\u2019t interrupt anyone; it remembers the key until it is asked.'},
+{t:'The clock ticks',c:'handle_alarm()',f:'board/timer.c',l:[["static void handle_alarm(void)", "}"]],d:1,m:'i',w:'the timer interrupt',p:'1 init waits for its child|2 usb waits for time to pass|3 sh waits for a key',o:['/$ _'],x:'A hundred times a second, the timer interrupts whatever the CPU is doing, even sleeping. The first job is to set the alarm for the next time.'},
+{t:'One tick, three jobs',c:'tick()',f:'kernel/main.c',l:[["static void tick(void)", "}"]],d:2,m:'i',w:'the timer interrupt',p:'1 init waits for its child|2 usb waits for time to pass|3 sh waits for a key',o:['/$ _'],x:'Blink the LED if it\u2019s time, note that the current process has had its turn, and ask the keyboard for news. All of it has to be quick, because everything else is on hold.'},
+{t:'Collect the answer',c:'usb_poll()',f:'board/usb_controller.c',l:[["    uint32_t events = mmio_read(CHANNEL_EVENTS(POLL_CHANNEL));", "    }"], ["        uint32_t size = mmio_read(CHANNEL_SIZE(POLL_CHANNEL));", "    return result;"]],d:3,m:'i',w:'the timer interrupt',p:'1 init waits for its child|2 usb waits for time to pass|3 sh waits for a key',e:{'Report':'00 00 0f 00 00 00 00 00'},o:['/$ _'],x:'The question was asked during the last tick, and the USB controller has put the answer in memory by itself. It\u2019s 8 bytes. ask() then sends the next question, whose answer is for the next tick. Nobody ever waits.'},
+{t:'What changed?',c:'handle_report()',f:'kernel/keyboard.c',l:[["static void handle_report(const uint8_t *report)", "}"]],d:3,m:'i',w:'the timer interrupt',p:'1 init waits for its child|2 usb waits for time to pass|3 sh waits for a key',e:{'New key':'0x0f'},o:['/$ _'],x:'A report lists the keys that are down right now, not what happened. Key 0x0f is in this one and wasn\u2019t in the last, so it was just pressed. If it stays down, it starts repeating after 40 ticks.'},
+{t:'Which character is that?',c:'character_for()',f:'kernel/keyboard.c',l:[["static char character_for(uint8_t key, uint8_t modifiers)", "}"]],d:4,m:'i',w:'the timer interrupt',p:'1 init waits for its child|2 usb waits for time to pass|3 sh waits for a key',e:{'Character':'l'},o:['/$ _'],x:'Keys have numbers for their position, not their letter. A table turns 0x0f into l, or L with Shift. This is where a German or French layout would go.'},
+{t:'Put it in the queue',c:'tty_key_typed()',f:'kernel/tty.c',l:[["void tty_key_typed(char c)", "}"]],d:4,m:'i',w:'the timer interrupt',p:'1 init waits for its child|2 usb waits for time to pass|3 sh waits for a key',e:{'Typed, not read yet':'l'},o:['/$ _'],x:'The serial port delivers its characters to this same function, so from here on it doesn\u2019t matter where you typed. Ctrl-C is dealt with right here, which is why it works even when a program isn\u2019t reading.'},
+{t:'Wake the shell',c:'process_wake()',f:'kernel/process.c',l:[["void process_wake(const void *event)", "}"]],d:5,m:'i',w:'the timer interrupt',p:'1 init waits for its child|2 usb waits for time to pass|3 sh ready',e:{'Typed, not read yet':'l'},o:['/$ _'],x:'The shell was waiting for \u201csomething about keys\u201d. Waking it only means marking it as ready. It doesn\u2019t run yet: we are still inside the interrupt.'},
+{t:'The shell continues where it stopped',c:'get_key()',f:'kernel/tty.c',l:[["    while (!result && keys_added == keys_taken) {", "    return result;"]],d:0,m:'k',w:'the kernel, for sh[3]',p:'1 init waits for its child|2 usb waits for time to pass|3 sh runs',o:['/$ _'],x:'The interrupt ends, the idle process goes round its loop, and finds that the shell is ready. process_wait() returns as if nothing had happened. The while checks again, because another process could have taken the key first.'},
+{t:'Show it',c:'edit_line()',f:'kernel/tty.c',l:[["        } else if (c == '\\n' || line_length < LINE_SIZE - 1) { // keep room for \\n", "        }"]],d:0,m:'k',w:'the kernel, for sh[3]',p:'1 init waits for its child|2 usb waits for time to pass|3 sh runs',e:{'Line so far':'l'},o:['/$ l_'],x:'Adds the character to the line and prints it. Then back to get_key() for the next one, and everything goes back to sleep. The shell still knows nothing about any of this.'},
+{t:'Enter hands over the line',c:'tty_read()',f:'kernel/tty.c',l:[["    int error = 0;", "    return error ? error : (int)count;"]],d:0,m:'k',w:'the kernel, for sh[3]',p:'1 init waits for its child|2 usb waits for time to pass|3 sh runs',e:{'Line':'ls\u21b5'},o:['/$ ls','_'],x:'After s and Enter, edit_line() returns, and the line is copied to the shell\u2019s memory. As far as the shell can tell, it called read() once, and got \u201cls\u201d and a newline back.'}]},
+
+{id:'run-commands',n:'Run a command',s:'cat /welcome.txt | wc',steps:[
+{t:'Make a pipe',c:'run_pipeline()',f:'user/sh.c',l:[["    for (int i = 0; i < count; i++) {", "        }"]],d:0,m:'u',w:'sh[3]',p:'1 init waits for its child|3 sh runs',e:{'sh\u2019s files':'0 1 2 console, 3 4 pipe'},x:'The shell has split the line into two commands. Before starting them, it asks for a pipe: two file descriptors, where whatever is written to one can be read from the other.'},
+{t:'Make a copy of the shell',c:'fork()',f:'user/sh.c',l:[["        // printf() collects its output and writes it later. If any of that is left when", "        if (pid == 0) {"]],d:0,m:'u',w:'sh[3]',p:'1 init waits for its child|3 sh runs',x:'fork() is called once and returns twice: in the shell, with the number of the copy, and in the copy, with 0. That is the only way to tell them apart.'},
+{t:'Find a free slot',c:'process_fork()',f:'kernel/process.c',l:[["int process_fork(const struct trap_frame *frame)", "    }"]],d:1,m:'k',w:'the kernel, for sh[3]',p:'1 init waits for its child|3 sh runs',x:'The copy gets a translation table of its own. The kernel\u2019s part is the same for everyone. The program\u2019s part is copied next.'},
+{t:'Copy all of its memory',c:'mmu_table_copy()',f:'arch/mmu.c',l:[["        const uint32_t *second = (const uint32_t *)PAGE_ROUND_DOWN(from[mb]);", "    return true;"]],d:2,m:'k',w:'the kernel, for sh[3]',p:'1 init waits for its child|3 sh runs',x:'For each page of the shell, take a new page, copy the 4 KB, and enter it in the new table at the same address. Both processes now see the same contents at the same addresses, but in different memory.'},
+{t:'Return twice',c:'process_fork()',f:'kernel/process.c',l:[["    *child = *current;", "    return child->pid;"]],d:1,m:'k',w:'the kernel, for sh[3]',p:'1 init waits for its child|3 sh runs|4 sh ready',x:'The copy also gets the shell\u2019s registers, except for r0, where the result of a system call goes. That one is set to 0. Open files aren\u2019t copied but shared, including both ends of the pipe.'},
+{t:'And the same again for wc',c:'run_pipeline()',f:'user/sh.c',l:[["        // The shell has to close its copies. A reader only sees the end of a pipe once", "        input = fds[0] < 0 ? 0 : fds[0];"], "    while (last && (pid = waitpid(interactive ? -group : -1, &status, 0)) > 0) {"],d:0,m:'u',w:'sh[3]',p:'1 init waits for its child|3 sh runs|4 sh ready|5 sh ready',e:{'sh\u2019s files':'0 1 2 console'},x:'After the second fork(), there are three shells. The original closes its ends of the pipe, for a reason that becomes clear at the end, and waits for the others.'},
+{t:'The first copy changes its output',c:'run_pipeline()',f:'user/sh.c',l:[["            if (fds[1] != 1) {", "            run_in_child(&commands[i]);"]],d:0,m:'u',w:'sh[4]',p:'1 init waits for its child|3 sh waits for its children|4 sh runs|5 sh ready',e:{'sh[4]\u2019s files':'0 2 console, 1 pipe'},x:'Still running the shell\u2019s code, the copy makes descriptor 1 refer to the pipe instead of the console. This is the reason why fork and exec are two separate steps: there is a moment in between to arrange things.'},
+{t:'Turn into cat',c:'process_execute()',f:'kernel/process.c',l:[["    int error = load_program(spare_table, path, arguments, &new_frame, &heap);", "    return 0;"]],d:1,m:'k',w:'the kernel, for sh[4]',p:'1 init waits for its child|3 sh waits for its children|4 cat runs|5 sh ready',x:'Loads the new program into a spare table first. Only when that has worked does it swap the tables and free the copy of the shell. The process number and the open files stay, so cat\u2019s output goes to the pipe without cat ever knowing.'},
+{t:'Load the program',c:'load_segment()',f:'kernel/elf.c',l:[["    for (uint32_t done = 0; done < segment->size_in_memory; done += PAGE_SIZE) {", "    }"]],d:2,m:'k',w:'the kernel, for sh[4]',p:'1 init waits for its child|3 sh waits for its children|4 cat runs|5 sh ready',x:'An ELF file is a list of \u201cput these bytes at this address\u201d. This does it page by page. Code becomes readable and runnable, data becomes readable and writable, and in our programs nothing is both writable and runnable.'},
+{t:'wc is early, and waits',c:'pipe_read()',f:'kernel/pipe.c',l:[["    while (pipe->count == 0) {", "    }"]],d:1,m:'k',w:'the kernel, for wc[5]',p:'1 init waits for its child|3 sh waits for its children|4 cat ready|5 wc waits for the pipe',e:{'In the pipe':'0 bytes'},x:'Meanwhile, the other copy has turned into wc, and reads its input. The pipe is empty, but someone could still write to it, so wc goes to sleep. In another run, cat might be first. It works either way.'},
+{t:'cat writes',c:'pipe_write()',f:'kernel/pipe.c',l:[["        while (done < size && pipe->count < PIPE_SIZE) {", "        process_wake(pipe); // there is something to read"]],d:1,m:'k',w:'the kernel, for cat[4]',p:'1 init waits for its child|3 sh waits for its children|4 cat runs|5 wc ready',e:{'In the pipe':'46 bytes'},x:'cat has read the file and writes it to what it believes is the screen. The bytes land in a page of kernel memory, and process_wake() marks wc as ready.'},
+{t:'cat ends',c:'process_end()',f:'kernel/process.c',l:[["void process_end(int wait_status)", "    mmu_table_clear(current->page_table);"], ["    // The slot stays in use until the parent has asked for the result. That is also", "    switch_to_next();"]],d:1,m:'k',w:'the kernel, for cat[4]',p:'1 init waits for its child|3 sh ready|4 cat ended|5 wc ready',e:{'In the pipe':'46 bytes','Who can write to it':'nobody'},x:'Its files are closed and its memory is freed. A small entry stays in the process table until the shell has asked how it went. This is what Unix people call a zombie.'},
+{t:'wc sees the end',c:'pipe_read()',f:'kernel/pipe.c',l:[["    while (pipe->count == 0) {", "            return 0; // nothing more will come: end of file"]],d:1,m:'k',w:'the kernel, for wc[5]',p:'1 init waits for its child|3 sh waits for its children|5 wc runs',e:{'In the pipe':'0 bytes','Who can write to it':'nobody'},x:'wc took the 46 bytes and asks for more. The pipe is empty and nobody can write to it any more, so read() returns 0: the end. If the shell had kept its end open, wc would now wait forever.'},
+{t:'The shell gets the results',c:'process_wait_for_child()',f:'kernel/process.c',l:[["        for (struct process *p = first; p < processes + MAX_PROCESSES; p++) {", "            return -EINTR;"]],d:1,m:'k',w:'the kernel, for sh[3]',p:'1 init waits for its child|3 sh runs',o:['/$ cat /welcome.txt | wc','      1       8      46','/$ _'],x:'Each time a child ends, the shell wakes up, collects its status here, and its entry in the table is free again. After the last one, it prints the next prompt.'}]},
+
+{id:'system-call',n:'Call the kernel',s:'What happens inside write()',steps:[
+{t:'A program prints',c:'main()',f:'user/echo.c',l:[["int main(int argc, char **argv)", "}"]],d:0,m:'u',w:'echo[4]',p:'3 sh waits for its child|4 echo runs',x:'printf() belongs to the C library, which is part of the program. It collects the text in memory, and at the end of the line it calls write().'},
+{t:'write() is one line',c:'_write()',f:'user/lib/syscalls.c',l:[["int _write(int fd, const void *buffer, size_t size)", "}"]],d:1,m:'u',w:'echo[4]',p:'3 sh waits for its child|4 echo runs',x:'This is where the C library ends and our system begins. About twenty functions like this one are all that newlib needs.'},
+{t:'Knock on the door',c:'svc #0',f:'user/lib/syscalls.c',l:[["static int system_call(int number, int a, int b, int c)", "}"]],d:2,m:'u',w:'echo[4]',p:'3 sh waits for its child|4 echo runs',e:{'r7':'3 (SYS_WRITE)','r0':'1 (output)','r1':'0x4000\u2026 (the text)','r2':'its length'},x:'A program can\u2019t call a function in the kernel, because that memory is off limits. It can only put a number in r7, the arguments in r0 to r2, and run svc. The CPU does the rest.'},
+{t:'The CPU switches sides',c:'vector_table',f:'arch/vectors.S',l:["system_call:    trap_entry TRAP_SYSTEM_CALL, 0", ["vector_table:", "    b       unexpected              // fast interrupt, which we never turn on"]],d:3,m:'k',w:'the kernel, for echo[4]',p:'3 sh waits for its child|4 echo runs',x:'svc puts the CPU in its privileged mode and jumps to the third entry of this table. The program can\u2019t choose where to enter the kernel. That is what makes it safe.'},
+{t:'Save everything',c:'trap_entry',f:'arch/vectors.S',l:[["    // Continue in supervisor mode, so that all traps share one stack. srsdb", "    b       trap_common"], ["trap_common:", "    add     sp, sp, r4"]],d:3,m:'k',w:'the kernel, for echo[4]',p:'3 sh waits for its child|4 echo runs',x:'Every process has a second stack, for when the kernel works on its behalf. All of the program\u2019s registers go there, in the order of struct trap_frame, and then it is safe to run C code.'},
+{t:'What was that about?',c:'trap_handler()',f:'kernel/trap.c',l:[["void trap_handler(struct trap_frame *frame, unsigned kind)", "        cpu_interrupts_block();"]],d:4,m:'k',w:'the kernel, for echo[4]',p:'3 sh waits for its child|4 echo runs',x:'Interrupts, crashes and system calls all come through here. For a system call, interrupts are allowed again, since it may take a while. The result goes into the saved r0.'},
+{t:'Look up the number',c:'system_call()',f:'kernel/syscall.c',l:[["int system_call(struct trap_frame *frame)", "    case SYS_WRITE:  return sys_write(r[0], r[1], r[2]);"]],d:5,m:'k',w:'the kernel, for echo[4]',p:'3 sh waits for its child|4 echo runs',x:'One long switch: this list is everything that a program can ask of the kernel. The numbers are in include/syscalls.h, which both sides share.'},
+{t:'Trust nothing',c:'user_can_access()',f:'kernel/syscall.c',l:[["static bool user_can_access(uintptr_t start, size_t size, bool for_writing)", "}"], ["static int sys_write(int fd, uintptr_t buffer, size_t size)", "}"]],d:6,m:'k',w:'the kernel, for echo[4]',p:'3 sh waits for its child|4 echo runs',x:'The kernel can read all memory, but the program can\u2019t. If it passed a kernel address here and we didn\u2019t check, it could print the kernel\u2019s secrets. So every page is checked against what the program itself may do.'},
+{t:'To whom it may concern',c:'file_write()',f:'kernel/file.c',l:[["int file_write(struct file *file, const void *buffer, size_t size)", "}"]],d:6,m:'k',w:'the kernel, for echo[4]',p:'3 sh waits for its child|4 echo runs',x:'Descriptor 1 is an entry in the process\u2019s list of open files. Each open file brings its own functions. This one leads to the console, but it could be a pipe or a file on the SD card.'},
+{t:'And there is the old code',c:'console_write()',f:'kernel/devices.c',l:[["static int console_write(struct file *file, const void *buffer, size_t size)", "}"]],d:7,m:'k',w:'the kernel, for echo[4]',p:'3 sh waits for its child|4 echo runs',o:['/$ echo hi','hi'],x:'From here it is Part 1 again: console_putc() sends each character to the serial port and draws it on the screen.'},
+{t:'Go back as if nothing happened',c:'trap_return',f:'arch/vectors.S',l:[["trap_return:", "    rfeia   sp!                     // \"return from exception\": pops pc and cpsr"]],d:3,m:'k',w:'the kernel, for echo[4]',p:'3 sh waits for its child|4 echo runs',o:['/$ echo hi','hi'],x:'The same registers come back, except for r0, which now holds the result. rfeia returns to user mode and to the instruction after svc.'}]},
+
+{id:'take-turns',n:'Take turns',s:'Two programs, one CPU',steps:[
+{t:'A program that never stops',c:'main()',f:'user/count.c',l:[["    for (int i = 1; i <= end; i++) {", "    }"]],d:0,m:'u',w:'count[4]',p:'3 sh waits for its child|4 count runs|5 count ready',o:['/$ count & count','process 4 counts 1'],x:'This loop keeps the CPU busy and never waits for anything. A second copy is ready to run too. Neither knows about the other, and neither would ever let it go first.'},
+{t:'The timer interrupts it',c:'interrupt',f:'arch/vectors.S',l:["interrupt:      trap_entry TRAP_INTERRUPT, 4", ["    // Continue in supervisor mode, so that all traps share one stack. srsdb", "    b       trap_common"]],d:1,m:'i',w:'the timer interrupt',p:'3 sh waits for its child|4 count runs|5 count ready',o:['/$ count & count','process 4 counts 1'],x:'It can happen between any two instructions. All registers are saved on count[4]\u2019s kernel stack, exactly as for a system call, only this time the program didn\u2019t ask.'},
+{t:'Its time is up',c:'process_tick()',f:'kernel/process.c',l:[["void process_tick(void)", "}"]],d:2,m:'i',w:'the timer interrupt',p:'3 sh waits for its child|4 count runs|5 count ready',e:{'turn_is_over':'true'},o:['/$ count & count','process 4 counts 1'],x:'Only sets a note. Switching right here would be dangerous if the interrupt had come while the kernel was in the middle of something.'},
+{t:'Before going back\u2026',c:'trap_handler()',f:'kernel/trap.c',l:[["    // The kernel itself is never interrupted by another process. Switching happens", "        process_before_resuming();"]],d:2,m:'k',w:'the kernel, for count[4]',p:'3 sh waits for its child|4 count runs|5 count ready',e:{'turn_is_over':'true'},o:['/$ count & count','process 4 counts 1'],x:'The one place where a process can lose the CPU without having asked to wait: when the interrupt came from a program, and we are about to return to it.'},
+{t:'Who is next?',c:'switch_to_next()',f:'kernel/process.c',l:[["    size_t start = current - processes;", "        return;"]],d:3,m:'k',w:'the kernel, for count[4]',p:'3 sh waits for its child|4 count ready|5 count ready',o:['/$ count & count','process 4 counts 1'],x:'Goes round the table, starting after the current process, and takes the first one that is ready. So everyone gets a turn before anyone gets a second one.'},
+{t:'Switch the memory',c:'switch_to_next()',f:'kernel/process.c',l:[["    struct process *previous = current;", "    // By the time we get here, some other process has switched back to this one."]],d:3,m:'k',w:'the kernel, in between',p:'3 sh waits for its child|4 count ready|5 count runs',e:{'Table':'0x00180000 \u2192 0x00184000'},o:['/$ count & count','process 4 counts 1'],x:'mmu_use() gives the CPU the other table. The kernel doesn\u2019t notice, because its part is the same in both. But address 0x40000000 now means count[5]\u2019s memory.'},
+{t:'Switch the stack',c:'cpu_switch_stack()',f:'arch/cpu.S',l:[["cpu_switch_stack:", "    pop     {r3-r11, pc}"]],d:4,m:'k',w:'the kernel, in between',p:'3 sh waits for its child|4 count ready|5 count runs',o:['/$ count & count','process 4 counts 1'],x:'The heart of it all, in four instructions. Save the registers on this stack, change to the other stack, and load the registers from there. The function is entered by one process and left by another.'},
+{t:'Return, but somewhere else',c:'trap_return',f:'arch/vectors.S',l:[[".global trap_return", "    rfeia   sp!                     // \"return from exception\": pops pc and cpsr"]],d:1,m:'k',w:'the kernel, for count[5]',p:'3 sh waits for its child|4 count ready|5 count runs',o:['/$ count & count','process 4 counts 1'],x:'count[5] was once interrupted in the same way, and its stack still says so. Unwinding it leads back to where that program stopped.'},
+{t:'The other one runs',c:'main()',f:'user/count.c',l:[["        uint64_t start = uptime_us();", "            ;"]],d:0,m:'u',w:'count[5]',p:'3 sh waits for its child|4 count ready|5 count runs',o:['/$ count & count','process 4 counts 1','process 5 counts 1'],x:'For a hundredth of a second, until the next tick. Then it all happens again the other way round.'}]},
+
+{id:'read-the-card',n:'Read the SD card',s:'cat /sd/readme.txt',steps:[
+{t:'cat opens a file',c:'main()',f:'user/cat.c',l:[["    for (int i = 1; i < argc; i++) {", "        result |= copy(fd, argv[i]);"]],d:0,m:'u',w:'cat[4]',p:'3 sh waits for its child|4 cat runs',x:'cat treats this like any other file. Only the path says that it\u2019s on the SD card.'},
+{t:'Pick a number',c:'sys_open()',f:'kernel/syscall.c',l:[["static int sys_open(uintptr_t path_address, int flags)", "}"]],d:1,m:'k',w:'the kernel, for cat[4]',p:'3 sh waits for its child|4 cat runs',e:{'cat\u2019s files':'0 1 2 console, 3 \u2026'},x:'Copies the path from the program and makes it absolute, starting from the current directory if needed. The file gets the lowest free number, which is 3.'},
+{t:'Which filesystem?',c:'find_filesystem()',f:'kernel/file.c',l:[["static const struct mount {", "};"], ["static const struct filesystem *find_filesystem(const char *path, const char **rest)", "}"]],d:2,m:'k',w:'the kernel, for cat[4]',p:'3 sh waits for its child|4 cat runs',e:{'Path':'/readme.txt, on the card'},x:'The start of the path decides. /sd is the card, /dev has the console, and everything else is in memory. The filesystem only sees the rest of the path.'},
+{t:'Ask FatFs',c:'open()',f:'kernel/fatfs.c',l:[["    if (info(path, &existing) == 0 && existing.type == FILE_DIRECTORY) {", "    return 0;"]],d:3,m:'k',w:'the kernel, for cat[4]',p:'3 sh waits for its child|4 cat runs',x:'FatFs is a library that understands how files are arranged on a FAT card. It follows the directory to readme.txt. To do that, it needs some blocks from the card.'},
+{t:'From files to blocks',c:'disk_read()',f:'kernel/fatfs.c',l:[["DRESULT disk_read(BYTE drive, BYTE *buffer, LBA_t block, UINT count)", "}"]],d:4,m:'k',w:'the kernel, for cat[4]',p:'3 sh waits for its child|4 cat runs',e:{'Block wanted':'1119'},x:'FatFs has no idea what an SD card is. It calls this function, which we had to provide: \u201cgive me block number 1119\u201d. To the card, everything is numbered blocks of 512 bytes.'},
+{t:'From blocks to commands',c:'sdcard_read()',f:'board/sdcard.c',l:[["bool sdcard_read(uint32_t block, void *buffer)", "}"]],d:5,m:'k',w:'the kernel, for cat[4]',p:'3 sh waits for its child|4 cat runs',e:{'Block wanted':'1119'},x:'Sends command 17, \u201cread one block\u201d, waits until the data is there, and takes it out of the controller 4 bytes at a time.'},
+{t:'From commands to wires',c:'send_command()',f:'board/sdcard.c',l:[["static bool send_command(uint32_t command, uint32_t argument)", "}"]],d:6,m:'k',w:'the kernel, for cat[4]',p:'3 sh waits for its child|4 cat runs',x:'Writing to the command register makes the controller send 48 bits to the card, one after the other, over a single wire. If the card doesn\u2019t answer, recover() gets the controller unstuck.'},
+{t:'Now read the contents',c:'read()',f:'kernel/fatfs.c',l:[["static int read(struct file *file, void *buffer, size_t size)", "}"]],d:1,m:'k',w:'the kernel, for cat[4]',p:'3 sh waits for its child|4 cat runs',e:{'cat\u2019s files':'0 1 2 console, 3 /sd/readme.txt'},x:'cat calls read() on descriptor 3. sys_read() and file_read() lead here, and the way down is the same as before: blocks, commands, wires.'},
+{t:'And write them out',c:'copy()',f:'user/cat.c',l:[["static int copy(int fd, const char *name)", "}"]],d:0,m:'u',w:'cat[4]',p:'3 sh waits for its child|4 cat runs',o:['/$ cat /sd/readme.txt','This file is on the SD card.'],x:'Two lines do all the work: read from one descriptor, write to the other, until there is nothing left. They work for any kind of file, including ones that don\u2019t exist yet.'}]},
+
+{id:'crash-safely',n:'Crash safely',s:'A null pointer, and what comes of it',steps:[
+{t:'A program does something wrong',c:'main()',f:'user/crash.c',l:[["    } else if (strcmp(how, \"null\") == 0) {", "        (void)*(volatile int *)address;"]],d:0,m:'u',w:'crash[4]',p:'3 sh waits for its child|4 crash runs',o:['/$ crash null'],x:'Reads from address 0. Before the MMU, this would simply have returned whatever was there.'},
+{t:'Nothing is mapped there',c:'mmu_init()',f:'arch/mmu.c',l:[["        for (unsigned page = 0; page < 256; page++) {", "        kernel_table[mb] = (uintptr_t)kernel_pages[mb] | TABLE;"]],d:1,m:'k',w:'the MMU, in hardware',p:'3 sh waits for its child|4 crash runs',e:{'Address':'0x00000000'},o:['/$ crash null'],x:'The MMU looks up address 0 and finds an empty entry. This line left it out on purpose when the kernel started. The read never happens.'},
+{t:'The CPU gives up on it',c:'data_abort',f:'arch/vectors.S',l:["data_abort:     trap_entry TRAP_DATA_ABORT, 8", ["vector_table:", "    b       data_abort"]],d:1,m:'k',w:'the kernel, for crash[4]',p:'3 sh waits for its child|4 crash runs',o:['/$ crash null'],x:'The same table as for system calls and interrupts, a different entry. The registers are saved in the same way, so we know exactly where it happened.'},
+{t:'Whose fault is it?',c:'trap_handler()',f:'kernel/trap.c',l:[["void trap_handler(struct trap_frame *frame, unsigned kind)", "    }"]],d:2,m:'k',w:'the kernel, for crash[4]',p:'3 sh waits for its child|4 crash runs',o:['/$ crash null'],x:'If the kernel itself had done this, it would stop everything and print a report. But the CPU was in user mode, so only this program is broken.'},
+{t:'Explain it',c:'print_cause()',f:'kernel/trap.c',l:[["    case TRAP_DATA_ABORT:", "        break;"]],d:3,m:'k',w:'the kernel, for crash[4]',p:'3 sh waits for its child|4 crash runs',o:['/$ crash null','crash[4] was stopped: tried to read address 0x00000000: nothing is mapped there (at 0x400000d0)'],x:'The CPU keeps the address and the reason in two special registers. A lookup turns the reason into words.'},
+{t:'End it',c:'process_end()',f:'kernel/process.c',l:[["void process_end(int wait_status)", "    mmu_table_clear(current->page_table);"], ["    current->wait_status = wait_status;", "    switch_to_next();"]],d:3,m:'k',w:'the kernel, for crash[4]',p:'3 sh ready|4 crash ended',e:{'Status':'11 (SIGSEGV)'},o:['/$ crash null','crash[4] was stopped: tried to read address 0x00000000: nothing is mapped there (at 0x400000d0)'],x:'The very same function that ends programs normally. The only difference is the status: 11 is the number of the signal for a bad memory access.'},
+{t:'Life goes on',c:'run_pipeline()',f:'user/sh.c',l:[["    while (last && (pid = waitpid(interactive ? -group : -1, &status, 0)) > 0) {", "    }"]],d:0,m:'u',w:'sh[3]',p:'3 sh runs',e:{'$?':'139'},o:['/$ crash null','crash[4] was stopped: tried to read address 0x00000000: nothing is mapped there (at 0x400000d0)','/$ _'],x:'The shell learns how its child ended and turns the signal into 128 + 11 = 139. Then it prints a prompt. No other program noticed anything.'}]}];
+function drawPanel(s){
+ [...$('mode').children].forEach((e,i)=>e.className='ukiz'[i]==s.m?'on':'');
+ $('who').textContent='Running: '+s.w;
+ $('plist').hidden=!s.p;$('screen').hidden=!s.o;
+ $('procs').innerHTML=s.p.split('|').filter(Boolean).map(p=>{const[pid,name,...state]=p.split(' ');return`<li class="${state[0]=='runs'?'run':state[0]=='ready'?'':'off'}"><b>${esc(name)}[${pid}]</b><span>${esc(state.join(' '))}</span></li>`}).join('');
+ $('extra').innerHTML=Object.entries(s.e||{}).map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
+ $('term').textContent=(s.o||[]).join('\n').replace(/_$/,'\u2588');
+}
+/*TOUR*/
+// What the MMU does with an address
+const T=/*TABLES*/,names=Object.keys(T),hex=(n,w=8)=>'0x'+(n>>>0).toString(16).padStart(w,'0');
+const places=[['Code',0x40000014],['Variables',0x4000a010],['Stack',0x7ffffb88],['Null pointer',0],['Kernel code',0x8000],['UART',0x20201000],['Nothing',0x60000000]];
+let prog=names[0];
+function translate(name,a){
+ const t=T[name],first=t.first[a>>>20],e=t.pages[(a&0xfffff000)>>>0];
+ return{first,e,physical:e&&((e&0xfffff000)|(a&0xfff))>>>0,write:e&&(e&0x30)==0x30,run:e&&!(e&1)};
+}
+function explore(){
+ const text=$('addr').value.trim(),ok=/^(0x)?[0-9a-f]{1,8}$/i.test(text),a=ok?parseInt(text,16)>>>0:0;
+ $('seg').innerHTML=names.map(n=>`<button data-n="${n}" aria-pressed="${n==prog}">${n}</button>`).join('');
+ if(!ok){$('bits').innerHTML=$('math').innerHTML='';$('verdict').textContent='That isn\u2019t an address. Try something like 0x40000014.';return}
+ const mb=a>>>20,page=a>>>12&255,off=a&4095,r=translate(prog,a),other=names.find(n=>n!=prog),q=translate(other,a),t=T[prog];
+ $('bits').innerHTML=[[hex(mb,3),'which megabyte'],[hex(page,2),'which page in it'],[hex(off,3),'where in the page']].map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
+ const user=a>=0x40000000&&a<0x80000000;let m='',v;
+ if(r.first){
+  m+=`<div><b>First table, at ${hex(t.table)}</b><code>entry ${hex(mb,3)} = ${hex(r.first)}: <strong>second table at ${hex(r.first&0xfffff000)}</strong></code></div>`;
+  m+=r.e?`<div><b>Second table</b><code>entry ${hex(page,2)} = ${hex(r.e)}: <strong>page at ${hex(r.e&0xfffff000)}</strong></code></div><div><b>Actual place in memory</b><code>${hex(r.e&0xfffff000)} + ${hex(off,3)} = <strong>${hex(r.physical)}</strong></code></div><div><b>What the program may do there</b><code>read${r.write?', write':''}${r.run?', run':''}</code></div>`
+   :`<div><b>Second table</b><code>entry ${hex(page,2)} = <strong>empty</strong></code></div>`;
+ }else if(user)m+=`<div><b>First table, at ${hex(t.table)}</b><code>entry ${hex(mb,3)} = <strong>empty</strong></code></div>`;
+ if(r.e&&q.e)v=`In ${other}, the same address is at ${hex(q.physical)}.`+(r.run?' Both hold the same code, but each program has a copy of its own.':' Changing one doesn\u2019t change the other.');
+ else if(user)v='Nothing is mapped there. The program is stopped, and nobody else notices.';
+ else if(a<0x1000)v='Page 0 is left out, even for the kernel, so that null pointers are caught. The program is stopped.';
+ else if(a<0x21000000)v=`This belongs to the kernel${a>=0x20000000?', and is a device rather than memory':''}. It\u2019s in the table, but marked as off limits for programs. The program is stopped.`;
+ else v='Nothing is mapped there, not even for the kernel. The program is stopped.';
+ $('math').innerHTML=m;$('verdict').textContent=v;
+}
+$('chips').innerHTML=places.map(([n,a])=>`<button data-a="${hex(a)}">${n}</button>`).join('');
+$('chips').onclick=e=>{const b=e.target.closest('button');if(b){$('addr').value=b.dataset.a;explore()}};
+$('seg').onclick=e=>{const b=e.target.closest('button');if(b){prog=b.dataset.n;explore();[...$('seg').children].find(x=>x.dataset.n==prog).focus()}};
+$('addr').addEventListener('input',explore);
+explore();route();
+}</script>
+</body>
+</html>

@@ -98,7 +98,7 @@ svg text{font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:14px;fill:va
 
 <header class="band top"><div class="in">
 <h1>From power-on to a letter on the screen</h1>
-<p>Pick a journey and step through it. Each step shows the exact lines that run, who called them, and what the Pi has done so far. The left and right arrow keys work too. This is the kernel's <a href="https://github.com/ycw3/rpi-bare-metal-ai/tree/8381026/zero">first version</a>, before it had processes. The <a href="https://github.com/ycw3/rpi-bare-metal-ai">current source</a> builds on it.</p>
+<p>Part 1 of the walkthrough. Pick a journey and step through it. Each step shows the exact lines that run, who called them, and what the Pi has done so far. The left and right arrow keys work too. This is the kernel's <a href="https://github.com/ycw3/rpi-bare-metal-ai/tree/8381026/zero">first version</a>, before it had processes. <a href="system/">Part 2</a> covers the <a href="https://github.com/ycw3/rpi-bare-metal-ai">system it has become</a>.</p>
 <div class="tabs" id="tabs"></div>
 </div></header>
 
@@ -204,7 +204,7 @@ bt</pre>
 </ul>
 <p>Use <code>make run</code> to see each change. The first three make <code>make test</code> fail, because it checks for the original look. To throw away all your edits, run <code>git restore .</code></p></div>
 </div>
-<p style="margin-top:28px">Everything here happens in order, one call at a time, starting from <code>_start</code>. Exceptions and interrupts will add a second way in: the CPU will be able to stop at any instruction, jump to a handler, and come back.</p>
+<p style="margin-top:28px">Everything here happens in order, one call at a time, starting from <code>_start</code>. In <a href="system/">Part 2</a>, that is no longer true: the CPU can be interrupted at any instruction, do something else, and come back.</p>
 <p style="margin-top:28px;font-size:14px">The screen font is <a href="https://github.com/fcambus/spleen">Spleen</a>, copyright (c) 2018-2026 Frederic Cambus, under the <a href="https://github.com/ycw3/rpi-bare-metal-ai/blob/main/zero/kernel/font.c">BSD 2-Clause license</a>.</p>
 </div></section>
 </main>
@@ -259,16 +259,6 @@ const J=[
 {t:'Switch the LED',c:'led_set()',f:'board/led.c',l:[[15, 18]],d:1,q:[KM,'led_set'],m:['',[...B,'h']],cur:[1,9],led:0,ser:ready+'h',x:'The !on is the inverted wiring again: to turn the LED on, drive the pin low. This is the only place in the kernel that has to know that.'},
 {t:'Change the pin',c:'gpio_write()',f:'board/gpio.c',l:[[37, 41]],d:2,q:[KM,'led_set','gpio_write'],m:['',[...B,'h']],cur:[1,9],led:1,ser:ready+'h',x:'There are separate registers for \u201cdrive high\u201d and \u201cdrive low\u201d. Writing a 1 to bit 15 of the second one lowers GPIO 47 and leaves every other pin alone. Then back to the top of the loop.'}]}];
 
-const KW=/^(static|void|const|char|int|unsigned|long|short|bool|if|else|while|for|do|return|switch|case|default|break|continue|struct|enum|extern|volatile|inline|true|false|sizeof|uint8_t|uint32_t|uint64_t|size_t|va_list|KEEP|ALIGN|ENTRY|SECTIONS|PHDRS|cpsid|mov|mcr|mrc|orr|ldr|cmp|strlo|blo|bl|b)$/;
-const cache={};
-function paint(f){
- if(cache[f])return cache[f];
- const hash=f.endsWith('.txt'),re=hash?/(#.*)/g:/(\/\*[\s\S]*?\*\/|\/\/.*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(^[ \t]*#[ \t]*\w+)|(\b0x[0-9A-Fa-f]+\w*|\b\d+\w*)|([A-Za-z_]\w*)/gm;
- let o='',i=0;const src=D.src[f],w=(c,s)=>s.split('\n').map(x=>`<span class="${c}">${esc(x)}</span>`).join('\n');
- for(const m of src.matchAll(re)){o+=esc(src.slice(i,m.index));i=m.index+m[0].length;
-  const c=m[1]?'c':m[2]?'s':m[3]?'p':m[4]?'n':KW.test(m[0])?'k':'';o+=c?w(c,m[0]):esc(m[0])}
- return cache[f]=(o+esc(src.slice(i))).replace(/\n$/,'').split('\n')}
-
 const cv=$('scr'),cx=cv.getContext('2d');cx.scale(3,3); // drawn at 3x so it stays sharp when enlarged
 const glyph=(ch,y)=>parseInt(D.font[ch.charCodeAt()-32].substr(y*2,2),16);
 function screen(s){
@@ -281,8 +271,30 @@ function screen(s){
  s.m[1].slice(0,14).forEach((t,y)=>[...t].forEach((ch,x)=>cell(ch,x,y,false)));
  if(s.cur)cell(' ',s.cur[0],s.cur[1],true);
 }
-let j=0,k=0,lit=false;
+let lit=false;
 function led(){const v=J[j].steps[k].led,on=v==1||v==2&&lit;$('led').className=on?'on':'';$('led').textContent=v<0?'Still up to the firmware':v==2?'Blinking, twice a second on and off':v?'On':'Off'}
+function drawPanel(s){
+ screen(s);cv.setAttribute('aria-label',s.m[1]?'The screen shows: '+s.m[1].join(' / '):'The kernel has not drawn anything yet');
+ $('ser').textContent=s.ser||'Nothing yet';led();
+}
+// Shared by the walkthrough pages: stepping through journeys and showing the source.
+//
+// The page has to define these first:
+//   D             what build.py adds: the source files, the commit, the font
+//   J             the journeys, each with a list of steps
+//   drawPanel(s)  fills the panel that shows the state of the machine after step s
+
+const KW=/^(static|register|pid_t|ssize_t|uintptr_t|int32_t|int64_t|uint16_t|void|const|char|int|unsigned|long|short|bool|if|else|while|for|do|return|switch|case|default|break|continue|struct|enum|extern|volatile|inline|true|false|sizeof|uint8_t|uint32_t|uint64_t|size_t|va_list|KEEP|ALIGN|ENTRY|SECTIONS|PHDRS|cpsid|mov|mcr|mrc|orr|ldr|cmp|strlo|blo|bl|b)$/;
+const cache={};
+function paint(f){
+ if(cache[f])return cache[f];
+ const hash=f.endsWith('.txt'),re=hash?/(#.*)/g:/(\/\*[\s\S]*?\*\/|\/\/.*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(^[ \t]*#[ \t]*\w+)|(\b0x[0-9A-Fa-f]+\w*|\b\d+\w*)|([A-Za-z_]\w*)/gm;
+ let o='',i=0;const src=D.src[f],w=(c,s)=>s.split('\n').map(x=>`<span class="${c}">${esc(x)}</span>`).join('\n');
+ for(const m of src.matchAll(re)){o+=esc(src.slice(i,m.index));i=m.index+m[0].length;
+  const c=m[1]?'c':m[2]?'s':m[3]?'p':m[4]?'n':KW.test(m[0])?'k':'';o+=c?w(c,m[0]):esc(m[0])}
+ return cache[f]=(o+esc(src.slice(i))).replace(/\n$/,'').split('\n')}
+
+let j=0,k=0; // the current journey and step
 function show(focus){
  const S=J[j].steps,s=S[k];
  document.querySelectorAll('#tabs button').forEach((b,i)=>b.setAttribute('aria-pressed',i==j));
@@ -291,7 +303,7 @@ function show(focus){
  $('count').textContent=`Step ${k+1} of ${S.length}`;$('prev').disabled=!k&&!j;$('next').disabled=k==S.length-1&&j==J.length-1;
  $('next').textContent=k==S.length-1&&j<J.length-1?'Next journey':'Next';
  $('title').textContent=s.t;$('text').textContent=s.x;
- $('chain').innerHTML=s.q.map((q,i)=>i==s.q.length-1?`<span><b>${esc(q)}</b></span>`:`<span>${esc(q)}</span>`).join('')||'<span>Before our code runs</span>';
+ if($('chain'))$('chain').innerHTML=s.q.map((q,i)=>i==s.q.length-1?`<span><b>${esc(q)}</b></span>`:`<span>${esc(q)}</span>`).join('')||'<span>Before our code runs</span>';
  const first=s.l[0][0],last=s.l[0][1];
  $('file').textContent='zero/'+s.f;$('file').href=`https://github.com/ycw3/rpi-bare-metal-ai/blob/${D.sha}/zero/${s.f}#L${first}-L${last}`;
  $('where').textContent='Line'+(s.l.length==1&&first==last?' ':'s ')+s.l.map(([a,b])=>a==b?a:a+'\u2013'+b).join(', ');
@@ -299,8 +311,7 @@ function show(focus){
  pre.innerHTML='<div>'+paint(s.f).map((t,i)=>`<span class="ln${s.l.some(([a,b])=>i+1>=a&&i+1<=b)?' on':''}"><i>${i+1}</i>${t||' '}</span>`).join('')+'</div>';
  const on=pre.querySelectorAll('.on'),top=on[0].offsetTop,span=on[on.length-1].offsetTop+20-top;
  pre.scrollTop=top-Math.max(24,(pre.clientHeight-span)/2);pre.scrollLeft=0;
- screen(s);cv.setAttribute('aria-label',s.m[1]?'The screen shows: '+s.m[1].join(' / '):'The kernel has not drawn anything yet');
- $('ser').textContent=s.ser||'Nothing yet';led();
+ drawPanel(s);
 }
 function go(n){const S=J[j].steps;if(n<0){if(!j)return;j--;k=J[j].steps.length-1}else if(n>=S.length){if(j==J.length-1)return;j++;k=0}else k=n;show()}
 $('tabs').innerHTML=J.map((x,i)=>`<button data-i="${i}">${esc(x.n)}<small>${esc(x.s)}</small></button>`).join('');
@@ -318,8 +329,9 @@ for(const b of document.querySelectorAll('.grow'))b.onclick=()=>grow(b.dataset.f
 addEventListener('keydown',e=>{if(e.key=='Escape'&&$('grid').dataset.big)grow();if(e.target.matches('input,pre')||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key=='ArrowRight'){go(k+1);e.preventDefault()}if(e.key=='ArrowLeft'){go(k-1);e.preventDefault()}});
 const route=()=>{const i=J.findIndex(x=>'#'+x.id==location.hash);if(i>=0){j=i;k=0}show()};
 addEventListener('hashchange',route);
-setInterval(()=>{lit=!lit;if(J[j].steps[k].led==2)led()},500);
 
+
+setInterval(()=>{lit=!lit;if(J[j].steps[k].led==2)led()},500);
 let sc=1;
 function lab(){
  const W=sc==1?1280:1920,C=W/8/sc,R=sc==1?45:33;

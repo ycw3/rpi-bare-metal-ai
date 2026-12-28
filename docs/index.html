@@ -14,7 +14,8 @@ main{width:100%;max-width:680px;margin:auto}
 h1{font:700 clamp(34px,7vw,54px)/1.05 "IBM Plex Sans Condensed","Arial Narrow",sans-serif;margin:0 0 12px;overflow-wrap:anywhere}
 p{margin:0}
 a{color:#fff}
-.card{display:block;margin:28px 0;padding:20px 22px;border-radius:12px;background:#0b0b0c;text-decoration:none}
+h2{font-size:19px;margin:32px 0 0}
+.card{display:block;margin:14px 0 0;padding:20px 22px;border-radius:12px;background:#0b0b0c;text-decoration:none}
 .card b{display:block;font-size:20px}
 .card:hover b{text-decoration:underline}
 :focus-visible{outline:3px solid #fff;outline-offset:3px}
@@ -24,8 +25,10 @@ a{color:#fff}
 <main>
 <h1>rpi-bare-metal-ai</h1>
 <p>A small operating system for the Raspberry Pi, written from scratch in C with no Linux underneath.</p>
-<a class="card" href="zero/"><b>Raspberry Pi Zero W: how the code flows</b>Step through booting, printing a letter and pressing a key, with the source beside each step.</a>
-<p><a href="https://github.com/ycw3/rpi-bare-metal-ai">Source code on GitHub</a></p>
+<h2>Code walkthrough for the Raspberry Pi Zero W</h2>
+<a class="card" href="zero/"><b>Part 1: From power-on to a letter on the screen</b>The first version of the kernel, small enough to follow completely: booting, printing and a loop.</a>
+<a class="card" href="zero/system/"><b>Part 2: From a key press to a running program</b>The system it has become: processes, system calls, memory protection, files, pipes and a shell.</a>
+<p style="margin-top:28px"><a href="https://github.com/ycw3/rpi-bare-metal-ai">Source code on GitHub</a></p>
 </main>
 </body>
 </html>

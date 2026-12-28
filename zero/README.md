@@ -5,8 +5,10 @@ programs written in ordinary C, each in memory of its own. It uses the HDMI scre
 USB keyboard and the serial port.
 
 - [STAGES.md](STAGES.md) explains how it was built, step by step, and what is missing.
-- The [code walkthrough](https://ycw3.github.io/rpi-bare-metal-ai/zero/) explains the
-  first version, before it had processes.
+- The code walkthrough shows how it works, one step at a time, with the source beside
+  it. [Part 1](https://ycw3.github.io/rpi-bare-metal-ai/zero/) is about the first version
+  of the kernel, and [Part 2](https://ycw3.github.io/rpi-bare-metal-ai/zero/system/) about
+  the system as it is now.
 
 ## Set up
 
@@ -103,7 +105,7 @@ screen /dev/cu.usbserial-0001 115200
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
 | `third_party/` | The FatFs library |
-| `docs/` | The code walkthrough and the script that builds it |
+| `docs/` | The code walkthrough: its two pages, the parts they share, and the script that builds them |
 | `tests/` | The tests: `boot_test.py` runs the system in QEMU, the others run on your computer |
 
 The drivers follow the
