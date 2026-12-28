@@ -4,7 +4,7 @@ To know what is on the screen, it draws the text that it is looking for with the
 and searches the screenshot for exactly those pixels.
 
 Usage: gui_test.py <build directory> <QEMU command line>
-("make test-gui" fills it in)
+("make test-gui" fills it in; "make test-gui ONLY=Notepad" runs one of them)
 """
 
 import concurrent.futures
@@ -90,9 +90,9 @@ class Desktop(Machine):
         self.command(
             "send-key",
             keys=[{"type": "qcode", "data": key} for key in keys],
-            **{"hold-time": 50},
+            **{"hold-time": 20},
         )
-        time.sleep(0.12)
+        time.sleep(2 * len(keys) * 0.02 + 0.02)
 
     def find_text(self, text, color=BLACK, font="bold"):
         """Returns the places of this text, as (x, y) of the middle, from top to bottom."""
@@ -270,6 +270,89 @@ def test_many_programs(desktop):
     desktop.passed("ending the window server")
 
 
+def test_notepad(desktop):
+    desktop.start("win notepad")
+    desktop.wait_for_text("Notepad - (Untitled)", color=WHITE)
+    desktop.press("one two\rTHREE\r\tfour")
+    desktop.wait_for_text("THREE", font="fixed")
+
+    # Save it with the menu, in a directory that the dialog has to be told about.
+    desktop.click_text("ile")
+    desktop.click_text("ave", count=2)  # the underlined S and then "Save As" below
+    desktop.wait_for_text("Save As", color=WHITE)
+    desktop.press("/tmp\r")
+    desktop.wait_for_text("/tmp", font="plain")
+    desktop.press("a.txt\r")
+    desktop.wait_for_text("Notepad - a.txt", color=WHITE)
+    desktop.run_command("cat /tmp/a.txt; echo", "one two\nTHREE\n\tfour\n")
+    desktop.passed("saving")
+
+    # The clipboard, with the keyboard and with the mouse. A double click selects a word.
+    x, y = desktop.wait_for_text("one", font="fixed")
+    desktop.click(x, y, times=2)
+    desktop.move_to(400, 350)  # out of the way
+    desktop.wait_for_text("one", font="fixed", color=WHITE)
+    desktop.press_keys("ctrl", "x")
+    desktop.press_keys("ctrl", "end")
+    desktop.press_keys("ctrl", "v")
+    desktop.press_keys("ctrl", "v")
+    desktop.wait_for_text("fouroneone", font="fixed")
+    desktop.press_keys("ctrl", "z")
+    desktop.wait_for_text("fouroneone", font="fixed", count=0)
+    desktop.drag(x - 11, y, x + 40, y + 17)
+    desktop.press_keys("delete")
+    desktop.press_keys("ctrl", "s")
+    desktop.run_command("cat /tmp/a.txt; echo", "\n\tfourone\n")
+    desktop.passed("selecting, cutting and pasting")
+
+    # A longer text, for scrolling and searching.
+    desktop.run_command("ls /bin > /tmp/b; ls -l /bin >> /tmp/b; cat /tmp/b > /tmp/a.txt", "")
+    desktop.press_keys("ctrl", "o")
+    desktop.wait_for_text("Open", color=WHITE)
+    desktop.click_text("b", times=2)
+    desktop.wait_for_text("Notepad - b", color=WHITE)
+    desktop.wait_for_text("card", font="fixed")
+    desktop.press_keys("ctrl", "f")
+    desktop.press("DOODLE\r")
+    desktop.wait_for_text("doodle", font="fixed", color=WHITE)
+    desktop.press_keys("f3")
+    desktop.wait_for_text("threadtest", font="fixed")  # near the end of the first list
+    desktop.wait_for_text("doodle", font="fixed", color=WHITE)
+    desktop.press_keys("f3")
+    desktop.click_text("OK")  # there is no third one
+    right, top = 40 + 508 - 4, 72
+    desktop.drag(right - 9, top + 142, right - 9, top)  # the box in the scroll bar
+    desktop.wait_for_text("catch", font="fixed")
+    desktop.wait_for_text("threadtest", font="fixed", count=0)
+    desktop.press_keys("ctrl", "end")
+    desktop.wait_for_text("catch", font="fixed", count=0)
+    desktop.press_keys("ctrl", "home")
+    desktop.wait_for_text("card", font="fixed")
+    desktop.click(right - 9, top + 290)  # the arrow at the bottom
+    desktop.wait_for_text("card", font="fixed", count=0)
+    desktop.passed("opening, scrolling and searching")
+
+    # Closing it asks about changes.
+    desktop.press("x")
+    desktop.press_keys("alt", "f4")
+    desktop.wait_for_text("Do you want to save the changes?")
+    desktop.press("\x1b")
+    desktop.wait_for_text("Do you want to save the changes?", count=0)
+    desktop.press_keys("alt", "f")
+    desktop.press("x")  # Exit
+    desktop.wait_for_text("Do you want to save the changes?")
+    desktop.press("n")
+    desktop.wait_for_pixel(620, 470, BLACK)
+    desktop.passed("closing")
+
+
+TESTS = {
+    "windows": test_windows,
+    "several programs": test_many_programs,
+    "Notepad": test_notepad,
+}
+
+
 def main():
     build, *command = sys.argv[1:]
 
@@ -278,9 +361,11 @@ def main():
             test(desktop)
 
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        only = os.environ.get("ONLY")
         tests = [
-            pool.submit(run, test_windows, "windows"),
-            pool.submit(run, test_many_programs, "several programs"),
+            pool.submit(run, test, name)
+            for name, test in TESTS.items()
+            if only in (None, name)
         ]
         for test in tests:
             test.result()

@@ -144,6 +144,14 @@ void input_forget(const struct window *w)
     }
 }
 
+void input_popup_opened(struct window *popup)
+{
+    // The button that opened it may still be down. When it's released over an item of the
+    // menu, the menu has to know.
+    if (activity == USING_CONTENTS)
+        busy_window = popup;
+}
+
 // The mouse
 
 static struct window *window_at(int x, int y)

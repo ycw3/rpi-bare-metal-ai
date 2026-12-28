@@ -102,7 +102,7 @@ class Machine:
         self.process.stdin.write(text.encode())
         self.process.stdin.flush()
 
-    def press(self, text, hold_ms=30):
+    def press(self, text, hold_ms=20):
         """Type on the USB keyboard. A few characters stand for special keys."""
         for c in text:
             if c in SHIFTED_KEYS:
@@ -118,7 +118,9 @@ class Machine:
                 keys=[{"type": "qcode", "data": key} for key in keys],
                 **{"hold-time": hold_ms},
             )
-            time.sleep(hold_ms / 1000 + 0.025)  # QEMU's keyboard has only a small buffer
+            # QEMU waits for this long after each key goes down, and again after it goes up.
+            # Without waiting too, other things that a test does would overtake the keys.
+            time.sleep(2 * len(keys) * hold_ms / 1000 + 0.005)
 
     def send_mouse(self, *events):
         self.command("input-send-event", events=list(events))

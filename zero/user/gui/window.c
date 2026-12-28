@@ -12,6 +12,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "widget.h"
+
 static int server = -1;
 static struct window *windows;
 
@@ -23,10 +25,13 @@ static struct {
 } watched[MAX_WATCHED];
 static int watched_count;
 
-static void (*timer_function)(void *data);
-static void *timer_data;
-static int timer_interval;
-static long timer_next;
+#define MAX_TIMERS 8
+static struct timer {
+    void (*function)(void *data); // NULL if it isn't used
+    void *data;
+    int interval;
+    long next;
+} timers[MAX_TIMERS];
 
 static long milliseconds(void)
 {
@@ -92,8 +97,7 @@ static bool make_canvas(struct window *w, int width, int height)
     // Draw first, so that the server never shows an empty window.
     if (w->resized)
         w->resized(w);
-    if (w->draw)
-        w->draw(w);
+    widgets_draw(w);
     w->dirty = rect_make(0, 0, 0, 0);
     struct message message = { .type = MESSAGE_BUFFER, .width = width, .height = height };
     strcpy(message.text, name);
@@ -115,6 +119,7 @@ struct window *window_open(const char *title, int x, int y, int width, int heigh
         return NULL;
     }
     w->number = ++last_number;
+    w->open_menu = -1;
     w->next = windows;
     windows = w;
     // The contents follow in gui_run(), when the program has set the functions.
@@ -146,6 +151,7 @@ static void free_closed_windows(void)
             continue;
         }
         *link = w->next;
+        widgets_free(w);
         if (w->canvas.pixels)
             munmap(w->canvas.pixels, w->size);
         free(w);
@@ -192,8 +198,7 @@ static void draw_dirty_windows(void)
         struct rect dirty = w->dirty;
         w->dirty = rect_make(0, 0, 0, 0); // drawing may cause more
         w->canvas.clip = dirty;
-        if (w->draw)
-            w->draw(w);
+        widgets_draw(w);
         w->canvas.clip = rect_make(0, 0, w->canvas.width, w->canvas.height);
         send_message(w, (struct message){
             .type = MESSAGE_CHANGED, .x = dirty.x, .y = dirty.y, .width = dirty.width,
@@ -218,16 +223,19 @@ static void handle_message(const struct message *m)
     case MESSAGE_RESIZED:
         make_canvas(w, m->width, m->height);
         break;
+    case MESSAGE_PLACED:
+        w->x = m->x;
+        w->y = m->y;
+        break;
     case MESSAGE_FOCUS:
         w->has_focus = m->value;
+        widgets_focus_changed(w);
         break;
     case MESSAGE_MOUSE:
-        if (w->mouse)
-            w->mouse(w, &mouse);
+        widgets_mouse(w, &mouse);
         break;
     case MESSAGE_KEY:
-        if (w->key)
-            w->key(w, &key);
+        widgets_key(w, &key);
         break;
     case MESSAGE_CLOSE_REQUEST:
         send_message(w, (struct message){ .type = MESSAGE_ALIVE });
@@ -258,6 +266,28 @@ static void read_messages(void)
     }
 }
 
+// How long until the next timer, in milliseconds, or -1 if there is none.
+static int time_left(void)
+{
+    long now = milliseconds(), left = -1;
+    for (const struct timer *timer = timers; timer < timers + MAX_TIMERS; timer++) {
+        if (timer->function && (left < 0 || timer->next - now < left))
+            left = timer->next > now ? timer->next - now : 0;
+    }
+    return left;
+}
+
+static void run_timers(void)
+{
+    long now = milliseconds();
+    for (struct timer *timer = timers; timer < timers + MAX_TIMERS; timer++) {
+        if (timer->function && timer->next <= now) {
+            timer->next = now + timer->interval;
+            timer->function(timer->data);
+        }
+    }
+}
+
 // Draws what has changed, waits for something to happen, and handles it.
 static void run_once(void)
 {
@@ -270,17 +300,9 @@ static void run_once(void)
     int count = watched_count;
     for (int i = 0; i < count; i++)
         list[1 + i] = (struct pollfd){ .fd = watched[i].fd, .events = POLLIN };
-    int timeout = -1;
-    if (timer_function) {
-        timeout = timer_next - milliseconds();
-        timeout = timeout < 0 ? 0 : timeout;
-    }
-    int ready = poll(list, 1 + count, timeout);
+    int ready = poll(list, 1 + count, time_left());
 
-    if (timer_function && milliseconds() >= timer_next) {
-        timer_next = milliseconds() + timer_interval;
-        timer_function(timer_data);
-    }
+    run_timers();
     if (ready <= 0)
         return;
     if (list[0].revents)
@@ -337,8 +359,19 @@ void gui_unwatch(int fd)
 
 void gui_every(int interval, void (*function)(void *data), void *data)
 {
-    timer_function = function;
-    timer_data = data;
-    timer_interval = interval;
-    timer_next = milliseconds() + interval;
+    gui_stop(function, data);
+    for (struct timer *timer = timers; timer < timers + MAX_TIMERS; timer++) {
+        if (!timer->function) {
+            *timer = (struct timer){ function, data, interval, milliseconds() + interval };
+            return;
+        }
+    }
+}
+
+void gui_stop(void (*function)(void *data), void *data)
+{
+    for (struct timer *timer = timers; timer < timers + MAX_TIMERS; timer++) {
+        if (timer->function == function && timer->data == data)
+            timer->function = NULL;
+    }
 }

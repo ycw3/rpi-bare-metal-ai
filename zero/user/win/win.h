@@ -98,6 +98,7 @@ extern const struct menu window_menu;
 
 void input_handle(const struct input_event *event);
 void input_forget(const struct window *window); // it's about to disappear
+void input_popup_opened(struct window *popup);
 
 // paint.c
 

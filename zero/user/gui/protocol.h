@@ -22,6 +22,7 @@ enum message_type {
 
     // From the server.
     MESSAGE_RESIZED, // width, height: the user wants the contents to have this size
+    MESSAGE_PLACED,  // x, y: where a popup really is, relative to its parent
     MESSAGE_FOCUS,   // value: whether this window gets the keyboard from now on
     MESSAGE_MOUSE,   // x, y, flags: buttons that are down, value: one of enum mouse_action
     MESSAGE_KEY,     // key, modifiers and character: value: whether it's down

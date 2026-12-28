@@ -315,7 +315,7 @@ only gets involved when somebody has to wait.
 
 ## Stage 14: a mouse, and events
 
-**What it adds.** The first of five stages towards windows. A USB mouse works, and a program
+**What it adds.** The first of several stages towards windows. A USB mouse works, and a program
 can read what happens to the mouse and the keyboard from a file, `/dev/input`.
 
 **Read it in this order**
@@ -337,7 +337,7 @@ wireless receiver that is both.
 
 ## Stage 15: programs that work together
 
-**What it adds.** The second stage towards windows. Several programs can use the same
+**What it adds.** Several programs can use the same
 memory, programs that weren't started together can connect to each other, and a program can
 wait for several things at once.
 
@@ -362,7 +362,7 @@ be copied without sharing, for each change?
 
 ## Stage 16: drawing
 
-**What it adds.** The third stage towards windows. A program can have the whole screen to
+**What it adds.** A program can have the whole screen to
 itself, and there is a library for drawing rectangles, text and icons.
 
 **Read it in this order**
@@ -384,7 +384,7 @@ makes windows possible that overlap.
 
 ## Stage 17: windows
 
-**What it adds.** The fourth stage towards windows, and here they are. `win` is a program
+**What it adds.** Here they are. `win` is a program
 that has the screen, the keyboard and the mouse, and shows the windows of all others. They
 can overlap, and be moved, resized, minimized and maximized. It looks and works a lot like
 Windows 3.1 did in 1992.
@@ -408,6 +408,29 @@ the others.
 **Try it.** Run `win sh -c 'doodle & doodle'`. Then type `crash window` in the terminal that
 QEMU runs in, and see what still works. Alt+Tab switches between windows, and Alt+F4 closes
 one. The second time, that works even if the program is stuck.
+
+## Stage 18: controls, and Notepad
+
+**What it adds.** Windows can have buttons, menus, lists, scroll bars and text to edit. With
+those, there is a first real program: `notepad`.
+
+**Read it in this order**
+
+1. `user/notepad.c`: most of it only says what each item in the menus does.
+2. `user/gui/widget.h`: what a control is, then what each kind can do.
+3. `user/gui/button.c`: the simplest kind.
+4. `widgets_mouse()` in `user/gui/widget.c`: who gets a click?
+5. `user/gui/menu_bar.c`: a menu is a window of its own, because it has to be able to cover
+   what is around it.
+6. `user/gui/editor.c`: the longest one. Editing text is harder than it looks.
+7. `user/gui/dialog.c`: how a program waits for an answer while its windows keep working.
+
+**The idea to take away.** The window server knows nothing about buttons and menus. To it, a
+window is only a picture. Everything in this stage happens inside the program, with nothing
+but rectangles, text, and the events that say where the mouse is.
+
+**Try it.** Run `win notepad /welcome.txt`. Alt and an underlined letter opens a menu. Copy
+something, and paste it into a second Notepad: the clipboard is a file in shared memory.
 
 ## What is still missing
 

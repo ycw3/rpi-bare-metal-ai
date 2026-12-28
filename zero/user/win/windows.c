@@ -153,6 +153,9 @@ static void choose_place(struct window *w, const struct message *message)
         if (contents.y + contents.height > desktop.height)
             contents.y = desktop.height - contents.height;
         w->outside = contents;
+        send_message(w, &(struct message){
+            .type = MESSAGE_PLACED, .x = contents.x - parent.x, .y = contents.y - parent.y,
+        });
         return;
     }
 
@@ -220,6 +223,7 @@ void window_set_buffer(struct window *w, const struct message *message)
         damage(window_contents(w));
     } else if (w->options & WINDOW_POPUP) {
         bring_to_front(w);
+        input_popup_opened(w);
     } else {
         stack[stack_size++] = w;
         window_activate(w);

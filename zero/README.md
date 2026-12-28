@@ -104,7 +104,7 @@ screen /dev/cu.usbserial-0001 115200
 | `linker.ld` | Where the kernel's parts go in memory |
 | `sdcard/config.txt` | Settings for the Pi's firmware |
 | `user/` | Programs: each `.c` file becomes a command |
-| `user/gui/` | The library for programs that have windows: rectangles, text, icons, frames |
+| `user/gui/` | The library for programs that have windows: drawing, buttons, menus, lists, text fields and dialogs |
 | `user/win/` | The window server, which puts the windows of all programs on the screen |
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |

@@ -37,6 +37,9 @@ struct window {
     void (*resized)(struct window *window); // before draw(), when the size has changed
     // Without this, the window simply closes.
     void (*close)(struct window *window);
+    // The user has chosen something from a menu. See widget.h.
+    void (*command)(struct window *window, int command);
+    void (*prepare_menus)(struct window *window); // called before one opens
 
     // For the library.
     unsigned number;
@@ -44,6 +47,12 @@ struct window {
     struct rect dirty;
     bool has_focus, is_closed;
     struct window *next;
+    int x, y; // of a popup
+
+    // For widget.c.
+    struct widget *widgets, *focused, *captured, *default_button, *cancel_button;
+    const struct menu *menus;
+    int menu_count, open_menu; // -1 if none is open
 };
 
 // Returns NULL if there is no window server. options is made of WINDOW_ constants. x and y
@@ -73,5 +82,6 @@ void gui_run_until_closed(struct window *window);
 void gui_watch(int fd, void (*function)(void *data), void *data);
 void gui_unwatch(int fd);
 
-// Calls a function again and again. There is only one for the whole program. NULL stops it.
+// Calls a function again and again, and stops doing that. Up to eight can run at a time.
 void gui_every(int milliseconds, void (*function)(void *data), void *data);
+void gui_stop(void (*function)(void *data), void *data);
