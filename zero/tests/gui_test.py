@@ -365,8 +365,7 @@ def test_terminal(desktop):
 
     # More than fits, then back up with the wheel and down by typing.
     desktop.press("ls /bin\r")
-    desktop.wait_for_text("winfile", count=0, **light)
-    desktop.wait_for_text("wc", **light)
+    desktop.wait_for_text("winfile", **light)  # the last one
     desktop.wait_for_text("typed", count=0, **light)
     desktop.move_to(300, 200)
     for _ in range(12):
