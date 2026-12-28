@@ -3,6 +3,9 @@
 What works so far: booting to C, `kprintf` on the HDMI screen and serial port,
 input over the serial port, the microsecond timer, and a blinking activity LED.
 
+The [code walkthrough](https://ycw3.github.io/rpi-bare-metal-ai/zero/) shows how it all
+fits together, step by step.
+
 ## Set up
 
 On a Mac:
@@ -32,6 +35,7 @@ Run these from this directory:
 | `make test` | Boots it in QEMU, checks the serial output and screen, and tests `kprintf` |
 | `make debug` | Runs it in QEMU, paused; then use `make gdb` in a second terminal |
 | `make sdcard` | Collects the files for a real Pi in `build/sdcard/` |
+| `make docs` | Rebuilds the code walkthrough after the kernel changes |
 
 Type in the terminal, not in the QEMU window: the window acts as a USB keyboard,
 which the kernel can't read yet.
@@ -74,6 +78,7 @@ the `screen` line on the serial port says whether the kernel got a display.
 | `kernel/` | Everything else, including the text screen and font. It uses no board registers |
 | `linker.ld` | Where the kernel's parts go in memory |
 | `sdcard/config.txt` | Settings for the Pi's firmware |
+| `docs/` | The code walkthrough and the script that builds it |
 | `tests/` | The QEMU boot test and the `kprintf` test |
 
 The drivers follow the
