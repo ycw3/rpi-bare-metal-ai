@@ -1,20 +1,22 @@
-"""Builds the code walkthrough at docs/zero/index.html. Run it with "make docs".
+"""Builds the code walkthrough in docs/zero/. Run it with "make docs".
 
-code-flow.html holds the page and its explanations. This script adds the kernel's
-source code and font, so the code on the page is always the real thing.
+There are two pages, first.html and system.html. This script adds the parts they share,
+style.css and tour.js, and the kernel's source code, so the code on the pages is always
+the real thing.
 
-Each step in the page names the lines it is about by their exact text:
+Each step in a page names the lines it is about by their exact text:
 
     l:[["first line", "last line"]]   a range
     l:["a line"]                      a single line
 
 This turns them into line numbers.
 
-The page explains the first version of the kernel, before it had processes, so the
-source comes from that commit rather than from the files as they are now. To move
-the page to a newer version, change COMMIT. The build stops if a line it needs is
-gone, and tells you which step to update. Three things are typed in by hand and
-need checking too: the explanations, the memory map, and the debugger output.
+Each page explains one version of the kernel, so the source comes from that commit rather
+than from the files as they are now. To move a page to a newer version, change its commit
+in PAGES. The build stops if a line it needs is gone, and tells you which step to update.
+Everything else has to be checked by hand: the explanations, the memory map in first.html,
+the debugger output, and page-tables.json, which was read from the memory of a running
+kernel.
 """
 
 import json
@@ -25,16 +27,26 @@ from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent
 ZERO = DOCS.parent
-COMMIT = "838102681dc338d4dca66a178fdaf24a386ed3e56d14cadb8e251c72d0d60d90"
-OUTPUT = ZERO.parent / "docs" / "zero" / "index.html"
+OUTPUT = ZERO.parent / "docs" / "zero"
+
+# The page, where it goes, and the version of the kernel that it explains.
+PAGES = [
+    (
+        "first.html",
+        "index.html",
+        "838102681dc338d4dca66a178fdaf24a386ed3e56d14cadb8e251c72d0d60d90",
+    ),
+    (
+        "system.html",
+        "system/index.html",
+        "6f78c1dfc989af1ca5ad8fbfa4508a4f79faac9d40af642f59bf657f3fe4e612",
+    ),
+]
 
 
-def git(*arguments):
-    return subprocess.check_output(["git", "-C", ZERO, *arguments], text=True)
-
-
-def read_source(file):
-    return git("show", f"{COMMIT}:./{file}")
+def read_source(commit, file):
+    command = ["git", "-C", ZERO, "show", f"{commit}:./{file}"]
+    return subprocess.check_output(command, text=True)
 
 
 def find_range(file, lines, wanted):
@@ -50,12 +62,17 @@ def find_range(file, lines, wanted):
     return [start + 1, end + 1]
 
 
-def main():
-    page = (DOCS / "code-flow.html").read_text()
+def read_font(commit):
+    glyph_bytes = re.findall(r"0x([0-9a-f]{2}),", read_source(commit, "kernel/font.c"))
+    return ["".join(glyph_bytes[i : i + 16]) for i in range(0, len(glyph_bytes), 16)]
+
+
+def build(name, output, commit):
+    page = (DOCS / name).read_text()
     step = re.compile(r"f:'([^']+)',l:(\[.*?\]),d:")
 
     files = sorted({match[1] for match in step.finditer(page)})
-    source = {file: read_source(file) for file in files}
+    source = {file: read_source(commit, file) for file in files}
     lines = {file: text.split("\n") for file, text in source.items()}
 
     def number_step(match):
@@ -70,17 +87,23 @@ def main():
             sys.exit(f"{file}: expected one line starting with {start!r}")
         return str(found[0])
 
-    font_bytes = re.findall(r"0x([0-9a-f]{2}),", read_source("kernel/font.c"))
-    font = ["".join(font_bytes[i : i + 16]) for i in range(0, len(font_bytes), 16)]
-    data = json.dumps({"sha": COMMIT, "src": source, "font": font})
-
     page = step.sub(number_step, page)
     page = re.sub(r"<!--LINE (\S+) (.*?)-->", number_line, page)
-    page = page.replace("/*DATA*/", data.replace("</", "<\\/"))
 
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(page)
-    print(f"Wrote {OUTPUT}")
+    data = json.dumps({"sha": commit, "src": source, "font": read_font(commit)})
+    for placeholder, content in {
+        "/*STYLE*/": (DOCS / "style.css").read_text().rstrip(),
+        "/*TOUR*/": (DOCS / "tour.js").read_text(),
+        "/*TABLES*/": (DOCS / "page-tables.json").read_text().strip(),
+        "/*DATA*/": data.replace("</", "<\\/"),
+    }.items():
+        page = page.replace(placeholder, content)
+
+    path = OUTPUT / output
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(page)
+    print(f"Wrote {path}")
 
 
-main()
+for page in PAGES:
+    build(*page)

@@ -7,98 +7,14 @@
 <title>Zero W code flow</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@700&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#16080d);--ink:light-dark(#1d0a11,#fbeef2);--berry:light-dark(#b01041,#8d0d35);--mist:light-dark(#fdeef2,#241018);--line:light-dark(#e6bfca,#573040);--mut:light-dark(#64434e,#d3b0bb);--acc:light-dark(#a30d3b,#ff92b0);--hl:light-dark(#ffd3df,#5e1833);--kw:light-dark(#a30d3b,#ff92b0);--cm:light-dark(#5b6068,#b3a7ad);--st:light-dark(#17632f,#93d9a8);--nu:light-dark(#1a4a9c,#a3c6ff);--pp:light-dark(#744500,#e8bd80);--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
-.band{padding-block:clamp(28px,4vw,60px);padding-left:max(min(5vw,28px),16px,env(safe-area-inset-left,0px));padding-right:max(min(5vw,28px),16px,env(safe-area-inset-right,0px))}
-.in{max-width:2200px;margin:auto}
-h1,h2,h3{font-family:"IBM Plex Sans Condensed","Arial Narrow",sans-serif;line-height:1.08;margin:0;text-wrap:balance}
-h1{font-size:clamp(32px,4.6vw,48px)}h2{font-size:clamp(28px,3.4vw,38px)}h3{font-size:22px;line-height:1.15}
-p{margin:0;max-width:68ch}h2+p{margin-top:10px}
-code,pre,.m{font-family:var(--mono)}code{font-size:.92em;overflow-wrap:anywhere}
-pre,.scroll{overflow-x:auto}pre{margin:0}
-a{color:var(--acc)}
-button,input{font:inherit;color:inherit}
-button{cursor:pointer;border:0;min-height:44px}
-:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-.top{background:var(--berry);color:#fff;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + clamp(24px,3vw,40px));padding-bottom:0}
-.top p{margin-top:8px;max-width:120ch}.top a{color:#fff}
-.top :focus-visible{outline-color:#fff}
-.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:20px}
-.tabs button{background:#0003;color:#fff;padding:10px 14px;text-align:start;border-radius:10px 10px 0 0;font-weight:600;line-height:1.25}
-.tabs small{display:block;font-size:14px;font-weight:400;margin-top:2px}
-.tabs [aria-pressed=true]{background:var(--bg);color:var(--ink)}
-#tool{padding-top:20px}
-.grid{display:grid;gap:16px;grid-template-columns:250px minmax(0,1.9fr) minmax(360px,1fr);grid-template-areas:"flow code say" "flow code pi";grid-template-rows:auto 1fr}
-.flow{grid-area:flow}.code{grid-area:code}.say{grid-area:say}.pi{grid-area:pi}
-.flow ol{list-style:none;margin:0;padding:0}
-.flow button{display:block;width:100%;text-align:start;background:none;padding:5px 8px;padding-inline-start:calc(var(--d)*16px + 10px);border-radius:6px;line-height:1.25;font-size:15px;background-image:repeating-linear-gradient(90deg,transparent 0 9px,var(--line) 9px 10px,transparent 10px 16px);background-size:calc(var(--d)*16px) 100%;background-repeat:no-repeat}
-.flow code{display:block;font-size:13px;color:var(--mut)}
-.flow [aria-current]{background-color:var(--berry);color:#fff}.flow [aria-current] code{color:#fff}
-.flow p{font-size:14px;color:var(--mut);margin:0 0 6px 10px}
-.code{border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;background:var(--mist);height:clamp(600px,calc(100vh - 260px),1200px)}
-.code header{display:flex;flex-wrap:wrap;gap:2px 16px;align-items:center;padding:4px 6px 4px 14px;border-bottom:1px solid var(--line);font-size:14px}
-.code pre{flex:1;overflow:auto;position:relative;font-size:13px;line-height:1.6;padding-block:8px}
-/* Long lines wrap, with the rest indented past the line number. */
-.ln{display:block;white-space:pre-wrap;overflow-wrap:anywhere;padding-inline:calc(3.6em + 4ch) 16px;text-indent:calc(-3.6em - 4ch);opacity:.68}
-.ln i{text-indent:0;display:inline-block;width:3.6em;padding-inline-end:1.1em;text-align:end;font-style:normal;color:var(--mut);user-select:none}
-.ln.on{background:var(--hl);opacity:1}
-.k{color:var(--kw)}.c{color:var(--cm)}.s{color:var(--st)}.n{color:var(--nu)}.p{color:var(--pp)}
-.nav{display:grid;grid-template-columns:auto auto 1fr;gap:8px;align-items:center;margin-bottom:12px}
-.nav button{background:var(--berry);color:#fff;padding:0 18px;border-radius:8px;font-weight:600}
-.nav button:disabled{background:var(--mist);color:var(--mut);cursor:default}
-.nav span{text-align:end;color:var(--mut);font-size:14px}
-.say p{margin-top:8px}
-.say{min-height:300px}
-.chain{display:flex;flex-wrap:wrap;gap:2px 6px;font:13px/1.6 var(--mono);margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
-.chain b{color:var(--acc);font-weight:600}.chain span:not(:last-child)::after{content:" \2192";color:var(--mut)}
-.pi canvas{display:block;width:100%;height:auto;background:#000;border:8px solid #2b2b2e;border-radius:8px}
-.pi figure{margin:0}.pi figcaption{display:flex;gap:4px 16px;align-items:center;font-size:14px;color:var(--mut);margin-top:6px}
-.grow{margin-inline-start:auto;padding:0 14px;border-radius:8px;background:none;color:var(--acc);font-size:14px;font-weight:600}.grow:hover{background:var(--hl)}
-.grid[data-big]{grid-template-columns:minmax(0,1fr);grid-template-rows:auto}.grid[data-big] .flow{display:none}.grid[data-big] .say{min-height:170px}.grid[data-big] .say p{max-width:120ch}
-.grid[data-big=code]{grid-template-areas:"say" "code"}.grid[data-big=code] .pi{display:none}.grid[data-big=code] .code{height:max(420px,calc(100vh - 270px))}
-.grid[data-big=pi]{grid-template-areas:"say" "pi"}.grid[data-big=pi] .code{display:none}.grid[data-big=pi] figure{width:min(100%,max(320px,calc((100vh - 370px)*1.96)))}
-.pi dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:12px 0 0;font-size:14px;align-items:baseline}
-.pi dt{color:var(--mut)}.pi dd{margin:0}
-#led::before{content:"";display:inline-block;width:12px;height:12px;border-radius:50%;margin-inline-end:8px;vertical-align:-1px;background:light-dark(#c9c4c6,#54484d)}
-#led.on::before{background:#2fd158;box-shadow:0 0 8px #2fd158}
-#ser{font-family:var(--mono);font-size:13px;white-space:pre-wrap}
-.mist{background:var(--mist)}
-.mist svg{display:block;min-width:900px;width:100%;height:auto;margin-top:22px}
-svg text{font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:14px;fill:var(--ink)}svg .m{font-family:var(--mono);font-size:13.5px;font-weight:600}
-.lab{background:#0b0b0c;color:#eee}
-.lab .cols{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:28px;margin-top:24px;align-items:start}
-.lab p{color:#cfcfd2}.lab :focus-visible{outline-color:#ff92b0}
-.ctl{display:grid;gap:14px;width:190px}.ctl label{display:grid;gap:4px;font-size:14px;color:#cfcfd2}
-.ctl input[type=text]{width:88px;height:64px;font:600 34px var(--mono);text-align:center;background:#1c1c1f;color:#fff;border:2px solid #6b6b72;border-radius:8px}
-.ctl input[type=range]{height:44px;width:100%;accent-color:#ff5c86}
-.seg{display:flex;gap:4px}.seg button{flex:1;background:#1c1c1f;color:#fff;border-radius:8px;font-size:14px}.seg [aria-pressed=true]{background:#b01041}
-.gl{display:grid;grid-template-columns:auto auto auto;column-gap:14px;font:13px/22px var(--mono)}
-.gl i{display:inline-block;width:20px;height:20px;margin:1px;background:#1d1d20;vertical-align:top}.gl i.on{background:#d0d0d0}
-.gl span{color:#b9b9bf;white-space:pre}.gl span b{color:#ff92b0;font-weight:600}
-.math{display:grid;gap:14px}.math div{border-top:1px solid #3a3a40;padding-top:10px}.math b{display:block;font-weight:600}.math code{display:block;color:#cfcfd2;margin-top:2px}.math strong{color:#ff92b0;font-weight:600}
-.map{display:grid;margin-top:22px;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
-.map div{display:grid;grid-template-columns:112px 190px minmax(0,1fr);gap:4px 16px;padding:12px 16px;border-top:1px solid var(--line)}
-.map div:first-child{border:0}.map b{font-weight:600}.map .f{background:var(--hl)}.map .z{background:var(--mist)}.map .m{font-size:13.5px}
-.note{margin-top:14px;font-size:15px;color:var(--mut)}
-.try{background:var(--berry);color:#fff}
-.try a{color:#fff}.try .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;margin-top:24px}
-.try pre{background:#0006;border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.6;margin-top:10px}
-.try ul{list-style:none;margin:10px 0 0;padding:0}.try li{border-top:1px solid #fff5;padding-block:12px}.try li b{display:block;font-weight:600}
-.try .old{opacity:.8}
-@media(min-width:1400px){.split .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);grid-template-rows:auto auto 1fr;column-gap:48px}.split .in>:nth-child(3){grid-column:2;grid-row:1/4;margin-top:0}.mist svg{margin-top:0}}
-@media(max-width:1399px){.grid{grid-template-columns:225px minmax(0,1fr) clamp(290px,32vw,440px);grid-template-areas:"say say pi" "flow code code";grid-template-rows:auto}.code{height:max(480px,calc(100vh - 400px))}}
-@media(max-width:1079px){.lab .cols{grid-template-columns:auto minmax(0,1fr)}.math{grid-column:1/-1}}
-@media(max-width:639px){.grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"say" "code" "pi" "flow"}.code{height:400px}.say{min-height:290px}.tabs button{padding:8px 10px;font-size:15px}.tabs small{display:none}.lab .cols,.try .two{grid-template-columns:minmax(0,1fr)}.ctl{width:auto}.map div{grid-template-columns:minmax(0,1fr) auto}.map div span:last-child{grid-column:1/-1}}
-@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+/*STYLE*/
 </style>
 </head>
 <body>
 
 <header class="band top"><div class="in">
 <h1>From power-on to a letter on the screen</h1>
-<p>Pick a journey and step through it. Each step shows the exact lines that run, who called them, and what the Pi has done so far. The left and right arrow keys work too. This is the kernel's <a href="https://github.com/ycw3/rpi-bare-metal-ai/tree/8381026/zero">first version</a>, before it had processes. The <a href="https://github.com/ycw3/rpi-bare-metal-ai">current source</a> builds on it.</p>
+<p>Part 1 of the walkthrough. Pick a journey and step through it. Each step shows the exact lines that run, who called them, and what the Pi has done so far. The left and right arrow keys work too. This is the kernel's <a href="https://github.com/ycw3/rpi-bare-metal-ai/tree/8381026/zero">first version</a>, before it had processes. <a href="system/">Part 2</a> covers the <a href="https://github.com/ycw3/rpi-bare-metal-ai">system it has become</a>.</p>
 <div class="tabs" id="tabs"></div>
 </div></header>
 
@@ -204,7 +120,7 @@ bt</pre>
 </ul>
 <p>Use <code>make run</code> to see each change. The first three make <code>make test</code> fail, because it checks for the original look. To throw away all your edits, run <code>git restore .</code></p></div>
 </div>
-<p style="margin-top:28px">Everything here happens in order, one call at a time, starting from <code>_start</code>. Exceptions and interrupts will add a second way in: the CPU will be able to stop at any instruction, jump to a handler, and come back.</p>
+<p style="margin-top:28px">Everything here happens in order, one call at a time, starting from <code>_start</code>. In <a href="system/">Part 2</a>, that is no longer true: the CPU can be interrupted at any instruction, do something else, and come back.</p>
 <p style="margin-top:28px;font-size:14px">The screen font is <a href="https://github.com/fcambus/spleen">Spleen</a>, copyright (c) 2018-2026 Frederic Cambus, under the <a href="https://github.com/ycw3/rpi-bare-metal-ai/blob/main/zero/kernel/font.c">BSD 2-Clause license</a>.</p>
 </div></section>
 </main>
@@ -259,16 +175,6 @@ const J=[
 {t:'Switch the LED',c:'led_set()',f:'board/led.c',l:[["void led_set(bool on)", "}"]],d:1,q:[KM,'led_set'],m:['',[...B,'h']],cur:[1,9],led:0,ser:ready+'h',x:'The !on is the inverted wiring again: to turn the LED on, drive the pin low. This is the only place in the kernel that has to know that.'},
 {t:'Change the pin',c:'gpio_write()',f:'board/gpio.c',l:[["void gpio_write(unsigned pin, bool high)", "}"]],d:2,q:[KM,'led_set','gpio_write'],m:['',[...B,'h']],cur:[1,9],led:1,ser:ready+'h',x:'There are separate registers for \u201cdrive high\u201d and \u201cdrive low\u201d. Writing a 1 to bit 15 of the second one lowers GPIO 47 and leaves every other pin alone. Then back to the top of the loop.'}]}];
 
-const KW=/^(static|void|const|char|int|unsigned|long|short|bool|if|else|while|for|do|return|switch|case|default|break|continue|struct|enum|extern|volatile|inline|true|false|sizeof|uint8_t|uint32_t|uint64_t|size_t|va_list|KEEP|ALIGN|ENTRY|SECTIONS|PHDRS|cpsid|mov|mcr|mrc|orr|ldr|cmp|strlo|blo|bl|b)$/;
-const cache={};
-function paint(f){
- if(cache[f])return cache[f];
- const hash=f.endsWith('.txt'),re=hash?/(#.*)/g:/(\/\*[\s\S]*?\*\/|\/\/.*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(^[ \t]*#[ \t]*\w+)|(\b0x[0-9A-Fa-f]+\w*|\b\d+\w*)|([A-Za-z_]\w*)/gm;
- let o='',i=0;const src=D.src[f],w=(c,s)=>s.split('\n').map(x=>`<span class="${c}">${esc(x)}</span>`).join('\n');
- for(const m of src.matchAll(re)){o+=esc(src.slice(i,m.index));i=m.index+m[0].length;
-  const c=m[1]?'c':m[2]?'s':m[3]?'p':m[4]?'n':KW.test(m[0])?'k':'';o+=c?w(c,m[0]):esc(m[0])}
- return cache[f]=(o+esc(src.slice(i))).replace(/\n$/,'').split('\n')}
-
 const cv=$('scr'),cx=cv.getContext('2d');cx.scale(3,3); // drawn at 3x so it stays sharp when enlarged
 const glyph=(ch,y)=>parseInt(D.font[ch.charCodeAt()-32].substr(y*2,2),16);
 function screen(s){
@@ -281,45 +187,14 @@ function screen(s){
  s.m[1].slice(0,14).forEach((t,y)=>[...t].forEach((ch,x)=>cell(ch,x,y,false)));
  if(s.cur)cell(' ',s.cur[0],s.cur[1],true);
 }
-let j=0,k=0,lit=false;
+let lit=false;
 function led(){const v=J[j].steps[k].led,on=v==1||v==2&&lit;$('led').className=on?'on':'';$('led').textContent=v<0?'Still up to the firmware':v==2?'Blinking, twice a second on and off':v?'On':'Off'}
-function show(focus){
- const S=J[j].steps,s=S[k];
- document.querySelectorAll('#tabs button').forEach((b,i)=>b.setAttribute('aria-pressed',i==j));
- $('list').innerHTML=S.map((s,i)=>`<li><button data-i="${i}" style="--d:${s.d}"${i==k?' aria-current="step"':''}>${esc(s.t)}<code>${esc(s.c)}</code></button></li>`).join('');
- if(focus)$('list').children[k].firstChild.focus({preventScroll:true});
- $('count').textContent=`Step ${k+1} of ${S.length}`;$('prev').disabled=!k&&!j;$('next').disabled=k==S.length-1&&j==J.length-1;
- $('next').textContent=k==S.length-1&&j<J.length-1?'Next journey':'Next';
- $('title').textContent=s.t;$('text').textContent=s.x;
- $('chain').innerHTML=s.q.map((q,i)=>i==s.q.length-1?`<span><b>${esc(q)}</b></span>`:`<span>${esc(q)}</span>`).join('')||'<span>Before our code runs</span>';
- const first=s.l[0][0],last=s.l[0][1];
- $('file').textContent='zero/'+s.f;$('file').href=`https://github.com/ycw3/rpi-bare-metal-ai/blob/${D.sha}/zero/${s.f}#L${first}-L${last}`;
- $('where').textContent='Line'+(s.l.length==1&&first==last?' ':'s ')+s.l.map(([a,b])=>a==b?a:a+'\u2013'+b).join(', ');
- const pre=$('src');
- pre.innerHTML='<div>'+paint(s.f).map((t,i)=>`<span class="ln${s.l.some(([a,b])=>i+1>=a&&i+1<=b)?' on':''}"><i>${i+1}</i>${t||' '}</span>`).join('')+'</div>';
- const on=pre.querySelectorAll('.on'),top=on[0].offsetTop,span=on[on.length-1].offsetTop+20-top;
- pre.scrollTop=top-Math.max(24,(pre.clientHeight-span)/2);pre.scrollLeft=0;
+function drawPanel(s){
  screen(s);cv.setAttribute('aria-label',s.m[1]?'The screen shows: '+s.m[1].join(' / '):'The kernel has not drawn anything yet');
  $('ser').textContent=s.ser||'Nothing yet';led();
 }
-function go(n){const S=J[j].steps;if(n<0){if(!j)return;j--;k=J[j].steps.length-1}else if(n>=S.length){if(j==J.length-1)return;j++;k=0}else k=n;show()}
-$('tabs').innerHTML=J.map((x,i)=>`<button data-i="${i}">${esc(x.n)}<small>${esc(x.s)}</small></button>`).join('');
-$('tabs').onclick=e=>{const b=e.target.closest('button');if(b){j=+b.dataset.i;k=0;show();try{history.replaceState(null,'','#'+J[j].id)}catch{}}};
-$('list').onclick=e=>{const b=e.target.closest('button');if(b){k=+b.dataset.i;show(true)}};
-$('prev').onclick=()=>go(k-1);$('next').onclick=()=>go(k+1);
-function grow(what){
- const now=$('grid').dataset.big;
- if(!what||what==now)delete $('grid').dataset.big;else $('grid').dataset.big=what;
- for(const b of document.querySelectorAll('.grow')){const on=b.dataset.for==$('grid').dataset.big;b.textContent=on?'Shrink':'Expand';b.setAttribute('aria-label',(on?'Shrink':'Expand')+(b.dataset.for=='code'?' the code':' the screen'))}
- show();
- if($('grid').dataset.big)$('tool').scrollIntoView();
-}
-for(const b of document.querySelectorAll('.grow'))b.onclick=()=>grow(b.dataset.for);
-addEventListener('keydown',e=>{if(e.key=='Escape'&&$('grid').dataset.big)grow();if(e.target.matches('input,pre')||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key=='ArrowRight'){go(k+1);e.preventDefault()}if(e.key=='ArrowLeft'){go(k-1);e.preventDefault()}});
-const route=()=>{const i=J.findIndex(x=>'#'+x.id==location.hash);if(i>=0){j=i;k=0}show()};
-addEventListener('hashchange',route);
+/*TOUR*/
 setInterval(()=>{lit=!lit;if(J[j].steps[k].led==2)led()},500);
-
 let sc=1;
 function lab(){
  const W=sc==1?1280:1920,C=W/8/sc,R=sc==1?45:33;
