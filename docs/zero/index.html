@@ -11,8 +11,8 @@
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
-.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
-.in{max-width:1240px;margin:auto}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(min(5vw,28px),16px,env(safe-area-inset-left,0px));padding-right:max(min(5vw,28px),16px,env(safe-area-inset-right,0px))}
+.in{max-width:2200px;margin:auto}
 h1,h2,h3{font-family:"IBM Plex Sans Condensed","Arial Narrow",sans-serif;line-height:1.08;margin:0;text-wrap:balance}
 h1{font-size:clamp(32px,4.6vw,48px)}h2{font-size:clamp(28px,3.4vw,38px)}h3{font-size:22px;line-height:1.15}
 p{margin:0;max-width:68ch}h2+p{margin-top:10px}
@@ -23,26 +23,26 @@ button,input{font:inherit;color:inherit}
 button{cursor:pointer;border:0;min-height:44px}
 :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .top{background:var(--berry);color:#fff;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + clamp(24px,3vw,40px));padding-bottom:0}
-.top p{margin-top:8px}.top a{color:#fff}
+.top p{margin-top:8px;max-width:120ch}.top a{color:#fff}
 .top :focus-visible{outline-color:#fff}
 .tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:20px}
 .tabs button{background:#0003;color:#fff;padding:10px 14px;text-align:start;border-radius:10px 10px 0 0;font-weight:600;line-height:1.25}
 .tabs small{display:block;font-size:14px;font-weight:400;margin-top:2px}
 .tabs [aria-pressed=true]{background:var(--bg);color:var(--ink)}
 #tool{padding-top:20px}
-.grid{display:grid;gap:16px;grid-template-columns:270px minmax(0,1fr) 384px;grid-template-areas:"flow code say" "flow code pi";grid-template-rows:auto 1fr}
+.grid{display:grid;gap:16px;grid-template-columns:250px minmax(0,1.9fr) minmax(360px,1fr);grid-template-areas:"flow code say" "flow code pi";grid-template-rows:auto 1fr}
 .flow{grid-area:flow}.code{grid-area:code}.say{grid-area:say}.pi{grid-area:pi}
 .flow ol{list-style:none;margin:0;padding:0}
 .flow button{display:block;width:100%;text-align:start;background:none;padding:5px 8px;padding-inline-start:calc(var(--d)*16px + 10px);border-radius:6px;line-height:1.25;font-size:15px;background-image:repeating-linear-gradient(90deg,transparent 0 9px,var(--line) 9px 10px,transparent 10px 16px);background-size:calc(var(--d)*16px) 100%;background-repeat:no-repeat}
 .flow code{display:block;font-size:13px;color:var(--mut)}
 .flow [aria-current]{background-color:var(--berry);color:#fff}.flow [aria-current] code{color:#fff}
 .flow p{font-size:14px;color:var(--mut);margin:0 0 6px 10px}
-.code{border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;background:var(--mist);height:640px}
-.code header{display:flex;flex-wrap:wrap;gap:2px 12px;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--line);font-size:14px}
+.code{border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;background:var(--mist);height:clamp(600px,calc(100vh - 260px),1200px)}
+.code header{display:flex;flex-wrap:wrap;gap:2px 16px;align-items:center;padding:4px 6px 4px 14px;border-bottom:1px solid var(--line);font-size:14px}
 .code pre{flex:1;overflow:auto;position:relative;font-size:13px;line-height:1.6;padding-block:8px}
-.code pre>div{display:inline-block;min-width:100%}
-.ln{display:block;white-space:pre;padding-inline-end:16px;opacity:.68}
-.ln i{display:inline-block;width:3.6em;padding-inline-end:1.1em;text-align:end;font-style:normal;color:var(--mut);user-select:none}
+/* Long lines wrap, with the rest indented past the line number. */
+.ln{display:block;white-space:pre-wrap;overflow-wrap:anywhere;padding-inline:calc(3.6em + 4ch) 16px;text-indent:calc(-3.6em - 4ch);opacity:.68}
+.ln i{text-indent:0;display:inline-block;width:3.6em;padding-inline-end:1.1em;text-align:end;font-style:normal;color:var(--mut);user-select:none}
 .ln.on{background:var(--hl);opacity:1}
 .k{color:var(--kw)}.c{color:var(--cm)}.s{color:var(--st)}.n{color:var(--nu)}.p{color:var(--pp)}
 .nav{display:grid;grid-template-columns:auto auto 1fr;gap:8px;align-items:center;margin-bottom:12px}
@@ -54,7 +54,11 @@ button{cursor:pointer;border:0;min-height:44px}
 .chain{display:flex;flex-wrap:wrap;gap:2px 6px;font:13px/1.6 var(--mono);margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
 .chain b{color:var(--acc);font-weight:600}.chain span:not(:last-child)::after{content:" \2192";color:var(--mut)}
 .pi canvas{display:block;width:100%;height:auto;background:#000;border:8px solid #2b2b2e;border-radius:8px}
-.pi figure{margin:0}.pi figcaption{font-size:14px;color:var(--mut);margin-top:6px}
+.pi figure{margin:0}.pi figcaption{display:flex;gap:4px 16px;align-items:center;font-size:14px;color:var(--mut);margin-top:6px}
+.grow{margin-inline-start:auto;padding:0 14px;border-radius:8px;background:none;color:var(--acc);font-size:14px;font-weight:600}.grow:hover{background:var(--hl)}
+.grid[data-big]{grid-template-columns:minmax(0,1fr);grid-template-rows:auto}.grid[data-big] .flow{display:none}.grid[data-big] .say{min-height:170px}.grid[data-big] .say p{max-width:120ch}
+.grid[data-big=code]{grid-template-areas:"say" "code"}.grid[data-big=code] .pi{display:none}.grid[data-big=code] .code{height:max(420px,calc(100vh - 270px))}
+.grid[data-big=pi]{grid-template-areas:"say" "pi"}.grid[data-big=pi] .code{display:none}.grid[data-big=pi] figure{width:min(100%,max(320px,calc((100vh - 370px)*1.96)))}
 .pi dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:12px 0 0;font-size:14px;align-items:baseline}
 .pi dt{color:var(--mut)}.pi dd{margin:0}
 #led::before{content:"";display:inline-block;width:12px;height:12px;border-radius:50%;margin-inline-end:8px;vertical-align:-1px;background:light-dark(#c9c4c6,#54484d)}
@@ -83,7 +87,9 @@ svg text{font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:14px;fill:va
 .try pre{background:#0006;border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.6;margin-top:10px}
 .try ul{list-style:none;margin:10px 0 0;padding:0}.try li{border-top:1px solid #fff5;padding-block:12px}.try li b{display:block;font-weight:600}
 .try .old{opacity:.8}
-@media(max-width:1079px){.grid{grid-template-columns:225px minmax(0,1fr) 290px;grid-template-areas:"say say pi" "flow code code";grid-template-rows:auto}.code{height:600px}.lab .cols{grid-template-columns:auto minmax(0,1fr)}.math{grid-column:1/-1}}
+@media(min-width:1400px){.split .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);grid-template-rows:auto auto 1fr;column-gap:48px}.split .in>:nth-child(3){grid-column:2;grid-row:1/4;margin-top:0}.mist svg{margin-top:0}}
+@media(max-width:1399px){.grid{grid-template-columns:225px minmax(0,1fr) clamp(290px,32vw,440px);grid-template-areas:"say say pi" "flow code code";grid-template-rows:auto}.code{height:max(480px,calc(100vh - 400px))}}
+@media(max-width:1079px){.lab .cols{grid-template-columns:auto minmax(0,1fr)}.math{grid-column:1/-1}}
 @media(max-width:639px){.grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"say" "code" "pi" "flow"}.code{height:400px}.say{min-height:290px}.tabs button{padding:8px 10px;font-size:15px}.tabs small{display:none}.lab .cols,.try .two{grid-template-columns:minmax(0,1fr)}.ctl{width:auto}.map div{grid-template-columns:minmax(0,1fr) auto}.map div span:last-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 </style>
@@ -97,16 +103,16 @@ svg text{font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:14px;fill:va
 </div></header>
 
 <main>
-<section class="band" id="tool"><div class="in grid">
+<section class="band" id="tool"><div class="in grid" id="grid">
 <nav class="flow" aria-label="Steps"><p>Indented steps are called by the one above.</p><ol id="list"></ol></nav>
-<div class="code"><header><a id="file" href="#"></a><span id="where"></span></header><pre id="src" tabindex="0" aria-label="Source code"></pre></div>
+<div class="code"><header><a id="file" href="#"></a><span id="where"></span><button class="grow" data-for="code" aria-label="Expand the code">Expand</button></header><pre id="src" tabindex="0" aria-label="Source code"></pre></div>
 <div class="say"><div class="nav"><button id="prev">Back</button><button id="next">Next</button><span id="count"></span></div>
 <div aria-live="polite"><h3 id="title"></h3><p id="text"></p></div><div class="chain" id="chain" aria-label="Call chain"></div></div>
-<div class="pi"><figure><canvas id="scr" width="440" height="224" role="img"></canvas><figcaption>Top-left corner of the HDMI screen after this step</figcaption></figure>
+<div class="pi"><figure><canvas id="scr" width="1320" height="672" role="img"></canvas><figcaption>Top-left corner of the HDMI screen after this step<button class="grow" data-for="pi" aria-label="Expand the screen">Expand</button></figcaption></figure>
 <dl><dt>LED</dt><dd id="led"></dd><dt>Serial sent</dt><dd id="ser"></dd></dl></div>
 </div></section>
 
-<section class="band mist"><div class="in">
+<section class="band mist split"><div class="in">
 <h2>Only the drivers know it's a Zero W</h2>
 <p>Everything above the dashed line works the same on any board. It reaches the hardware through the functions in <code>include/hal.h</code>, so a Pi 5 port replaces what is below the line, plus the small CPU-specific <code>arch/</code> folder that holds <code>boot.S</code>. The one shortcut is the red arrow: once the driver has handed over the framebuffer, <code>screen.c</code> writes pixels straight into it.</p>
 <div class="scroll"><svg viewBox="0 0 1100 560" role="img" aria-label="Calls between the kernel files, the drivers and the hardware. All calls from kernel files to drivers cross hal.h, and screen.c also writes straight to the framebuffer.">
@@ -142,7 +148,7 @@ svg text{font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:14px;fill:va
 </svg></div>
 </div></section>
 
-<section class="band lab"><div class="in">
+<section class="band lab split"><div class="in">
 <h2>How a character becomes pixels</h2>
 <p>This is <code>draw_cell()</code> doing its job. Each letter is 16 bytes in <code>font.c</code>, one per row, and each bit is one pixel. Type a character and move it around.</p>
 <div class="cols">
@@ -154,7 +160,7 @@ svg text{font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:14px;fill:va
 <div class="math" id="math"></div>
 </div></div></section>
 
-<section class="band"><div class="in">
+<section class="band split"><div class="in">
 <h2>Where everything sits in memory</h2>
 <p>The highlighted rows are the bytes in <code>kernel.img</code>. The two after them are not in the file, which is why <code>boot.S</code> has to zero one and point the stack register at the end of the other.</p>
 <div class="map">
@@ -262,7 +268,8 @@ function paint(f){
   const c=m[1]?'c':m[2]?'s':m[3]?'p':m[4]?'n':KW.test(m[0])?'k':'';o+=c?w(c,m[0]):esc(m[0])}
  return cache[f]=(o+esc(src.slice(i))).replace(/\n$/,'').split('\n')}
 
-const cv=$('scr'),cx=cv.getContext('2d'),glyph=(ch,y)=>parseInt(D.font[ch.charCodeAt()-32].substr(y*2,2),16);
+const cv=$('scr'),cx=cv.getContext('2d');cx.scale(3,3); // drawn at 3x so it stays sharp when enlarged
+const glyph=(ch,y)=>parseInt(D.font[ch.charCodeAt()-32].substr(y*2,2),16);
 function screen(s){
  cx.fillStyle='#000';cx.fillRect(0,0,440,224);
  const say=t=>{cx.fillStyle='#a9a9ad';cx.font='16px "IBM Plex Sans",system-ui,sans-serif';cx.textAlign='center';cx.fillText(t,220,118)};
@@ -299,7 +306,15 @@ $('tabs').innerHTML=J.map((x,i)=>`<button data-i="${i}">${esc(x.n)}<small>${esc(
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(b){j=+b.dataset.i;k=0;show();try{history.replaceState(null,'','#'+J[j].id)}catch{}}};
 $('list').onclick=e=>{const b=e.target.closest('button');if(b){k=+b.dataset.i;show(true)}};
 $('prev').onclick=()=>go(k-1);$('next').onclick=()=>go(k+1);
-addEventListener('keydown',e=>{if(e.target.matches('input,pre')||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key=='ArrowRight'){go(k+1);e.preventDefault()}if(e.key=='ArrowLeft'){go(k-1);e.preventDefault()}});
+function grow(what){
+ const now=$('grid').dataset.big;
+ if(!what||what==now)delete $('grid').dataset.big;else $('grid').dataset.big=what;
+ for(const b of document.querySelectorAll('.grow')){const on=b.dataset.for==$('grid').dataset.big;b.textContent=on?'Shrink':'Expand';b.setAttribute('aria-label',(on?'Shrink':'Expand')+(b.dataset.for=='code'?' the code':' the screen'))}
+ show();
+ if($('grid').dataset.big)$('tool').scrollIntoView();
+}
+for(const b of document.querySelectorAll('.grow'))b.onclick=()=>grow(b.dataset.for);
+addEventListener('keydown',e=>{if(e.key=='Escape'&&$('grid').dataset.big)grow();if(e.target.matches('input,pre')||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key=='ArrowRight'){go(k+1);e.preventDefault()}if(e.key=='ArrowLeft'){go(k-1);e.preventDefault()}});
 const route=()=>{const i=J.findIndex(x=>'#'+x.id==location.hash);if(i>=0){j=i;k=0}show()};
 addEventListener('hashchange',route);
 setInterval(()=>{lit=!lit;if(J[j].steps[k].led==2)led()},500);
