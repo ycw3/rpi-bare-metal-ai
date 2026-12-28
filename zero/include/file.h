@@ -50,8 +50,11 @@ struct file_operations {
     int (*resize)(struct file *file, uint32_t size);
     // Makes sure that everything written so far survives turning off the power.
     int (*sync)(struct file *file);
+    // What is particular to this kind of file. argument usually is an address in the
+    // program. See ioctl().
+    int (*control)(struct file *file, unsigned request, uintptr_t argument);
     void (*close)(struct file *file);
-    bool is_terminal; // someone is typing, and reading what is written
+    bool is_uncached; // its pages are read by a device, which can't see the CPU's cache
 };
 
 struct file {

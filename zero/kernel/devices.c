@@ -6,6 +6,7 @@
 #include "input.h"
 #include "kerrno.h"
 #include "kstring.h"
+#include "screen.h"
 #include "tty.h"
 
 static int console_read(struct file *file, void *buffer, size_t size)
@@ -18,6 +19,12 @@ static int console_poll(struct file *file)
 {
     (void)file;
     return tty_poll();
+}
+
+static int console_control(struct file *file, unsigned request, uintptr_t argument)
+{
+    (void)file;
+    return tty_control(request, argument);
 }
 
 static int console_write(struct file *file, const void *buffer, size_t size)
@@ -56,7 +63,7 @@ static const struct device {
     {
         .name = "console",
         .operations = { .read = console_read, .write = console_write, .info = device_info,
-                        .poll = console_poll, .is_terminal = true },
+                        .poll = console_poll, .control = console_control },
     },
     {
         .name = "null",
@@ -67,6 +74,12 @@ static const struct device {
         .operations = { .read = input_read, .close = input_close, .poll = input_poll,
                         .info = device_info },
         .open = input_open,
+    },
+    {
+        .name = "screen",
+        .operations = { .control = screen_control, .page = screen_page, .close = screen_close,
+                        .info = device_info, .is_uncached = true },
+        .open = screen_open,
     },
 };
 #define DEVICE_COUNT (sizeof devices / sizeof devices[0])

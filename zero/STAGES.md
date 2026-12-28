@@ -360,6 +360,28 @@ are the way to say that it's ready.
 memory is that for a window of 640x480 pixels, with 4 bytes each? And how much would have to
 be copied without sharing, for each change?
 
+## Stage 16: drawing
+
+**What it adds.** The third stage towards windows. A program can have the whole screen to
+itself, and there is a library for drawing rectangles, text and icons.
+
+**Read it in this order**
+
+1. `user/picture.c`: how a program gets the screen, and most of what the library can do.
+2. `screen_open()` and what follows it in `kernel/screen.c`: the text is still there, just
+   not visible.
+3. `share_pages()` in `kernel/memory_calls.c`: sharing memory with a device is the same as
+   sharing it with another program, except for the cache.
+4. `user/gui/draw.c`, from `visible()` down.
+5. `user/gui/icons.c`: pictures as text.
+
+**The idea to take away.** The kernel doesn't draw for programs. It gives them the memory
+that is the screen, and stays out of the way. Everything else is a loop that changes numbers.
+Look for `clip` in the library: being able to say "nothing outside of this rectangle" is what
+makes windows possible that overlap.
+
+**Try it.** Change an icon, or draw your own. Then add it to the list in `user/picture.c`.
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:

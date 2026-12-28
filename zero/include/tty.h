@@ -2,6 +2,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 void tty_init(void);
 
@@ -21,5 +22,5 @@ int tty_read(char *buffer, size_t size);
 // tty_read() for the user to see what they type.
 int tty_poll(void);
 
-void tty_set_foreground(int group);
-int tty_get_foreground(void);
+// For ioctl().
+int tty_control(unsigned request, uintptr_t argument);

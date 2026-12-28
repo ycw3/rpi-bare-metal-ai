@@ -9,10 +9,8 @@
 #include "pages.h"
 #include "pipe.h"
 #include "process.h"
-#include "screen.h"
 #include "socket.h"
 #include "system_calls.h"
-#include "tty.h"
 #include "user_memory.h"
 
 struct file *get_file(int fd)
@@ -348,34 +346,15 @@ int sys_fcntl64(int fd, int command, int argument)
     }
 }
 
-// What is particular to one kind of file. For us, that is only the terminal. The C library
-// also uses this to find out whether something is a terminal.
+// What is particular to one kind of file. The C library also uses this to find out whether
+// something is a terminal: nothing else has a window size.
 int sys_ioctl(int fd, unsigned request, uintptr_t argument)
 {
     struct file *file = get_file(fd);
     if (!file)
         return -EBADF;
-    if (!file->operations->is_terminal)
-        return -ENOTTY;
-
-    int group = tty_get_foreground();
-    unsigned columns, rows;
-    screen_get_size(&columns, &rows); // both are 0 if there is no screen
-    struct window_size size = { .rows = rows, .columns = columns };
-
-    switch (request) {
-    case TIOCGWINSZ:
-        return copy_to_program(argument, &size, sizeof size);
-    case TIOCGPGRP:
-        return copy_to_program(argument, &group, sizeof group);
-    case TIOCSPGRP:
-        if (copy_from_program(&group, argument, sizeof group) < 0)
-            return -EFAULT;
-        tty_set_foreground(group);
-        return 0;
-    default:
-        return -EINVAL;
-    }
+    return file->operations->control ? file->operations->control(file, request, argument)
+                                     : -ENOTTY;
 }
 
 int sys_ftruncate64(int fd, int64_t size)

@@ -104,6 +104,7 @@ screen /dev/cu.usbserial-0001 115200
 | `linker.ld` | Where the kernel's parts go in memory |
 | `sdcard/config.txt` | Settings for the Pi's firmware |
 | `user/` | Programs: each `.c` file becomes a command |
+| `user/gui/` | The library for programs that draw: rectangles, text, icons |
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
 | `third_party/` | FatFs, for the SD card's filesystem, and musl, the C library for programs |
@@ -113,5 +114,7 @@ screen /dev/cu.usbserial-0001 115200
 The drivers follow the
 [BCM2835 peripherals datasheet](https://datasheets.raspberrypi.com/bcm2835/bcm2835-peripherals.pdf).
 
-The font in `kernel/font.c` is [Spleen](https://github.com/fcambus/spleen) 8x16 by
+The fonts in `user/gui/fonts.c` are from the X Window System's 75 dpi fonts, by Adobe Systems
+and Digital Equipment Corporation, under the license included in that file. The one in
+`kernel/font.c` is [Spleen](https://github.com/fcambus/spleen) 8x16 by
 Frederic Cambus, under the BSD 2-Clause license included in that file.

@@ -101,11 +101,13 @@ static bool is_valid_range(uintptr_t start, size_t size)
 static int share_pages(struct file *file, uint32_t first_page, uintptr_t start, size_t size,
                        unsigned protection)
 {
+    unsigned flags = protection | MAP_IS_SHARED
+                   | (file->operations->is_uncached ? MAP_UNCACHED : 0);
     for (size_t done = 0; done < size; done += PAGE_SIZE) {
         void *page = file->operations->page(file, first_page + done / PAGE_SIZE);
         if (page)
             page_share(page);
-        if (!page || !mmu_map(current->page_table, start + done, page, protection | MAP_IS_SHARED)) {
+        if (!page || !mmu_map(current->page_table, start + done, page, flags)) {
             if (page)
                 page_free(page);
             mmu_unmap(current->page_table, start, start + done);

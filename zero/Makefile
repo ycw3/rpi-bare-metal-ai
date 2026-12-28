@@ -137,10 +137,23 @@ USER_CFLAGS := $(USER_CPUFLAGS) -std=gnu11 -O2 -g -Wall -Wextra -ffunction-secti
                -nostdinc -isystem $(MUSL)/include \
                -isystem $(shell $(CROSS)gcc -print-file-name=include) -iquote include -MMD -MP
 
-$(BUILD)/user/%.elf: $(BUILD)/user/%.c.o user/program.ld
+# What the programs with windows have in common. The linker takes only what a program uses.
+# The text screen's font is the kernel's.
+GUI_LIBRARY := $(BUILD)/user/gui/libgui.a
+GUI_OBJECTS := $(patsubst %,$(BUILD)/%.o,$(wildcard user/gui/*.c)) $(BUILD)/user/gui/font.c.o
+
+$(GUI_LIBRARY): $(GUI_OBJECTS)
+	@rm -f $@
+	$(CROSS)ar rcs $@ $^
+
+$(BUILD)/user/gui/font.c.o: kernel/font.c Makefile $(MUSL_LIBRARY)
+	@mkdir -p $(dir $@)
+	$(CROSS)gcc $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/user/%.elf: $(BUILD)/user/%.c.o $(GUI_LIBRARY) user/program.ld
 	$(CROSS)gcc $(USER_CFLAGS) -nostdlib -static -T user/program.ld \
 		-Wl,--build-id=none -Wl,--gc-sections -Wl,-z,noexecstack \
-		-o $(@:.elf=.debug.elf) $(MUSL)/lib/crt1.o $(MUSL)/lib/crti.o $< \
+		-o $(@:.elf=.debug.elf) $(MUSL)/lib/crt1.o $(MUSL)/lib/crti.o $< $(GUI_LIBRARY) \
 		-Wl,--start-group $(MUSL_LIBRARY) -lgcc -Wl,--end-group $(MUSL)/lib/crtn.o
 	$(CROSS)strip -o $@ $(@:.elf=.debug.elf)
 
@@ -200,4 +213,4 @@ help:
 	@echo "make docs     rebuild the code walkthrough in ../docs/zero/"
 	@echo "make clean    delete build/"
 
--include $(OBJECTS:.o=.d) $(PROGRAMS:.elf=.c.d)
+-include $(OBJECTS:.o=.d) $(PROGRAMS:.elf=.c.d) $(GUI_OBJECTS:.o=.d)

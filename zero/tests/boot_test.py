@@ -175,7 +175,8 @@ class Machine:
         lines[-1] += CURSOR
         return lines[-self.rows :]
 
-    def read_screen(self, font):
+    def take_screenshot(self):
+        """Returns the pixels, with three bytes for each: red, green and blue."""
         self.command("screendump", filename=self.screenshot_path)
         with open(self.screenshot_path, "rb") as file:
             assert file.readline() == b"P6\n"
@@ -183,7 +184,18 @@ class Machine:
             assert file.readline() == b"255\n"
             data = file.read()
         assert size == [b"%d" % self.width, b"%d" % self.height], size
+        return data
 
+    def wait_for_pixel(self, x, y, color):
+        """color is a string such as "FF0000"."""
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        at = (y * self.width + x) * 3
+        while (actual := self.take_screenshot()[at : at + 3].hex().upper()) != color:
+            if time.monotonic() > deadline:
+                sys.exit(f"FAIL: {self.name}: ({x}, {y}) is {actual} instead of {color}")
+
+    def read_screen(self, font):
+        data = self.take_screenshot()
         stride, scale = self.width * 3, self.scale
         lines = []
         for row in range(self.rows):
@@ -238,11 +250,10 @@ class Machine:
 
 
 def test_display(machine, font):
-    size = f"{machine.width}x{machine.height} pixels"
     machine.wait_for("rpi-bare-metal-ai\r\n")
     machine.wait_for("cpu id  0x410fb767\r\n")  # ARM1176JZF-S r0p7
     machine.wait_for("kernel  0x00008000 - ")
-    machine.wait_for(f"screen  {size}, {machine.columns}x{machine.rows} characters")
+    machine.wait_for(f"screen  {machine.columns}x{machine.rows} characters\r\n")
     machine.wait_for(re.compile(r"mmu     on, \d+ pages available\r\n"))
     machine.wait_for(PROMPT)
     machine.check_screen(font, "boot messages")
@@ -558,6 +569,33 @@ def test_keyboard(machine, font):
     machine.passed("Ctrl-C")
 
 
+def test_picture(machine, font):
+    machine.wait_for(PROMPT)
+    machine.type("picture\r")
+    machine.wait_for("Press any key.\r\n")
+    for x, y, color in [
+        (30, 30, "000000"), (630, 470, "008080"), (246, 30, "FF0000"),  # colors
+        (21, 60, "FFFFFF"), (418, 288, "808080"), (100, 200, "C0C0C0"),  # edges
+        (315, 211, "C0C0C0"), (404, 241, "00FF00"), (406, 241, "C0C0C0"),  # clipping
+    ]:  # fmt: skip
+        machine.wait_for_pixel(x, y, color)
+    machine.passed("drawing on the screen")
+
+    machine.press("x")
+    machine.wait_for(PROMPT)
+    machine.check_screen(font, "the text comes back")
+    run_command(machine, "ls /dev", "console\nnull\ninput\nscreen\n")
+
+    # A crash of the kernel is more important than the picture.
+    machine.type("picture &\r")
+    machine.wait_for("Press any key.\r\n")
+    machine.wait_for_pixel(630, 470, "008080")
+    machine.type("picture; crash kernel 2\r")
+    machine.wait_for("/dev/screen: Resource busy\r\n")  # it has only one user at a time
+    machine.wait_for(re.compile(r"make where ADDR=0x000\w{5}\r\n"))
+    machine.check_screen(font, "a crash while a program has the screen")
+
+
 def test_mouse(machine, font):
     machine.wait_for(re.compile(r"usb     keyboard connected"))
     machine.wait_for(re.compile(r"usb     mouse connected \(\w+:\w+, \w+ speed\)\r\n"))
@@ -712,6 +750,7 @@ def main():
         devices = ["usb-hub,port=1", "usb-kbd,port=1.1,usb_version=1",
                    "usb-mouse,port=1.2,usb_version=1"]
         tests.append(pool.submit(run, test_mouse, "mouse", 1280, 720, None, devices))
+        tests.append(pool.submit(run, test_picture, "picture", 640, 480, None, devices))
         tests.append(pool.submit(test_with_card, new_machine, build, font))
         tests.append(pool.submit(test_card, new_machine, build))
         for test in tests:

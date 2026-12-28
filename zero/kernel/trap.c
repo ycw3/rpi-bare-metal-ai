@@ -5,6 +5,7 @@
 #include "kprintf.h"
 #include "panic.h"
 #include "process.h"
+#include "screen.h"
 #include "syscall.h"
 
 // The fault status register says what went wrong.
@@ -66,6 +67,7 @@ static void print_registers(const struct trap_frame *frame)
 
 static void report_kernel_crash(const struct trap_frame *frame, unsigned kind)
 {
+    screen_take_back();
     kprintf("\n*** Kernel crash: ");
     print_cause(frame, kind);
     print_registers(frame);

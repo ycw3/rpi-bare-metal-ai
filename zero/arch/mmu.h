@@ -45,6 +45,9 @@ void mmu_init(uintptr_t ram_end);
 // Another process that is made with fork() gets this page too, instead of a copy.
 #define MAP_IS_SHARED 8u
 
+// Go around the cache, because a device uses this memory too.
+#define MAP_UNCACHED 16u
+
 // Fills in the kernel's part and leaves the program's part empty.
 void mmu_table_init(uint32_t *table);
 
