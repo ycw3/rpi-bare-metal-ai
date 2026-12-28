@@ -60,8 +60,10 @@ $(CARD): $(BUILD)/make_card $(CARD_FILES)
 # usual "-kernel kernel.img" would treat it as Linux and load it at 0x10000.
 QEMUFLAGS := -M raspi0 -device loader,file=$(IMG),addr=0x8000,cpu-num=0 \
              -monitor none -serial stdio
-# A USB keyboard, which is what you type on when the window with the screen is active.
-QEMUUSB    := -device usb-kbd,usb_version=1
+# A USB keyboard and mouse, which are what you use when the window with the screen is active.
+# The Pi has only one port, so they are behind a hub.
+QEMUUSB    := -device usb-hub,port=1 -device usb-kbd,port=1.1,usb_version=1 \
+              -device usb-mouse,port=1.2,usb_version=1
 # The size of the pretend HDMI display.
 QEMUSCREEN := -global bcm2835-fb.xres=1280 -global bcm2835-fb.yres=720
 QEMUCARD   := -drive file=$(CARD),if=sd,format=raw

@@ -1,7 +1,8 @@
 // USB, from the host's side.
 //
 // The host does all the talking: a device only ever answers. So a keyboard can't
-// report a key press by itself. Instead, we ask it 100 times a second.
+// report a key press by itself. Instead, we ask it 100 times a second. The same goes for
+// a mouse, and for a hub when something is plugged into it.
 #pragma once
 
 #include <stdbool.h>
@@ -10,12 +11,15 @@
 
 // ---- For the rest of the kernel. See kernel/usb.c.
 
-// Starts USB, looks for a keyboard, and prints what it finds. Call this before
+// Starts USB, sets up all keyboards and mice, and prints what it finds. Call this before
 // threads_run().
 void usb_init(void);
 
 // Starts a kernel process that notices when something is plugged in or out.
 void usb_start_watching(void);
+
+// Called for each timer tick, from the interrupt. Asks every device for news.
+void usb_tick(void);
 
 // ---- The controller. See board/usb_controller.c.
 
@@ -44,15 +48,18 @@ bool usb_port_reset(enum usb_speed *speed); // makes the device start over, as a
 int usb_control(const struct usb_device *device, uint8_t type, uint8_t request,
                 uint16_t value, uint16_t index, void *data, size_t size);
 
-// Asking a device for news, again and again. Only one device at a time.
+// Asking devices for news, again and again. This works for several of them at the same
+// time. The first argument says which one it is about, from 0 to USB_POLLS - 1.
+#define USB_POLLS      7
 #define USB_MAX_REPORT 64
-void usb_poll_start(const struct usb_device *device, uint8_t endpoint, size_t packet_size);
-void usb_poll_stop(void);
+void usb_poll_start(unsigned number, const struct usb_device *device, uint8_t endpoint,
+                    size_t packet_size);
+void usb_poll_stop(unsigned number);
 // Collects the answer to the last question, and asks the next one. Never waits, so it
 // can be called from an interrupt. Returns how many bytes the device had to say, 0 if it
 // answered that there is nothing new, or a negative error number. EAGAIN means that
 // there is no answer yet.
-int usb_poll(uint8_t report[USB_MAX_REPORT]);
+int usb_poll(unsigned number, uint8_t report[USB_MAX_REPORT]);
 
 // What the controller said about the last control transfer that failed.
 uint32_t usb_last_events(void);

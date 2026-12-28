@@ -313,6 +313,28 @@ only gets involved when somebody has to wait.
 **Try it.** `ps` shows how many threads each process has. Take away the mutex in
 `add_carefully()` in `user/threadtest.c`, and see how many additions get lost.
 
+## Stage 14: a mouse, and events
+
+**What it adds.** The first of five stages towards windows. A USB mouse works, and a program
+can read what happens to the mouse and the keyboard from a file, `/dev/input`.
+
+**Read it in this order**
+
+1. `user/events.c`: what a program sees.
+2. `kernel/input.c`: the events that wait to be read. A mouse can move faster than a program
+   reads, so movements are added up.
+3. `usb_tick()` and `handle_report()` in `kernel/usb.c`: asking several devices for news.
+4. `explore()` in the same file: starting all over is simpler than keeping track.
+
+**The idea to take away.** The terminal turns keys into lines of text, which is all that most
+programs want. A program with windows needs to know more: which key it was, when it was
+released, and where the mouse went. So it goes around the terminal.
+
+**Try it.** Run `events` in the QEMU window. Hold Shift and press a few keys.
+
+**On the real Pi.** There is only one USB port, so a keyboard and a mouse need a hub, or a
+wireless receiver that is both.
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:

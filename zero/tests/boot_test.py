@@ -28,7 +28,7 @@ PLAIN_KEYS = {
     "\r": "ret", "\t": "tab", "\x7f": "backspace", " ": "spc", "-": "minus",
     "=": "equal", "[": "bracket_left", "]": "bracket_right", "\\": "backslash",
     ";": "semicolon", "'": "apostrophe", "`": "grave_accent", ",": "comma", ".": "dot",
-    "/": "slash", "\N{UPWARDS WHITE ARROW FROM BAR}": "caps_lock",
+    "/": "slash", "\N{UPWARDS WHITE ARROW FROM BAR}": "caps_lock", "\x1b": "esc",
 }  # fmt: skip
 SHIFTED_KEYS = {
     "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8",
@@ -126,6 +126,22 @@ class Machine:
                 **{"hold-time": hold_ms},
             )
             time.sleep(hold_ms / 1000 + 0.025)  # QEMU's keyboard has only a small buffer
+
+    def send_mouse(self, *events):
+        self.command("input-send-event", events=list(events))
+        time.sleep(0.03)  # each report only says which buttons are down at the moment
+
+    def move_mouse(self, x, y):
+        self.send_mouse(
+            {"type": "rel", "data": {"axis": "x", "value": x}},
+            {"type": "rel", "data": {"axis": "y", "value": y}},
+        )
+
+    def press_mouse(self, button):
+        self.send_mouse({"type": "btn", "data": {"down": True, "button": button}})
+
+    def release_mouse(self, button):
+        self.send_mouse({"type": "btn", "data": {"down": False, "button": button}})
 
     def wait_for(self, expected):
         """Read serial output until `expected`, a string or a compiled regular
@@ -536,6 +552,41 @@ def test_keyboard(machine, font):
     machine.passed("Ctrl-C")
 
 
+def test_mouse(machine, font):
+    machine.wait_for(re.compile(r"usb     keyboard connected"))
+    machine.wait_for(re.compile(r"usb     mouse connected \(\w+:\w+, \w+ speed\)\r\n"))
+    machine.wait_for(PROMPT)
+    machine.type("events\r")
+    machine.wait_for("Press Escape to stop.\r\n")
+
+    # Large movements arrive in several pieces.
+    machine.move_mouse(300, -20)
+    machine.wait_for("mouse at 300,-20\r\n")
+    machine.press_mouse("left")
+    machine.wait_for("mouse at 300,-20 left\r\n")
+    machine.move_mouse(-5, 40)
+    machine.wait_for("mouse at 295,20 left\r\n")
+    machine.release_mouse("left")
+    machine.wait_for("mouse at 295,20\r\n")
+    machine.press_mouse("right")
+    machine.wait_for("mouse at 295,20 right\r\n")
+    machine.release_mouse("right")
+    machine.press_mouse("wheel-down")
+    machine.wait_for("wheel 1\r\n")
+    machine.release_mouse("wheel-down")
+
+    # Keys go to the program too, not to the terminal.
+    machine.press("A")
+    machine.wait_for(re.compile(
+        r"key e1 down\r\nkey 04 down 'A'\r\nkey (04|e1) up\r\nkey (04|e1) up\r\n"
+    ))
+    machine.press("\x1b")
+    machine.wait_for("key 29 down\r\n" + PROMPT)
+    machine.press("echo back\r")
+    machine.wait_for("echo back\r\nback\r\n" + PROMPT)
+    machine.passed("events")
+
+
 def test_plugging(machine, font):
     machine.wait_for("usb     nothing is plugged in\r\n")
     machine.wait_for(PROMPT)
@@ -562,6 +613,17 @@ def test_plugging(machine, font):
     machine.wait_for(re.compile(r" 2 +0 +2 +1 \w+ +usb\r\n"))
     machine.wait_for(PROMPT)
     machine.passed("behind a hub")
+
+    # A second device, while the first one keeps working.
+    machine.command("device_add", driver="usb-mouse", id="mouse", port="1.5", usb_version=1)
+    machine.wait_for("[kernel] usb     mouse connected")
+    machine.press("echo both\r")
+    machine.wait_for("echo both\r\nboth\r\n" + PROMPT)
+    machine.command("device_del", id="mouse")
+    machine.wait_for("[kernel] usb     mouse disconnected")
+    machine.press("echo one\r")
+    machine.wait_for("echo one\r\none\r\n" + PROMPT)
+    machine.passed("two devices")
 
     # The process that watches for changes can't be stopped.
     run_command(machine, "kill 2", "")
@@ -640,6 +702,9 @@ def main():
             pool.submit(run, test_keyboard, name, 1280, 720, None, devices)
             for name, devices in USB_SETUPS.items()
         ]
+        devices = ["usb-hub,port=1", "usb-kbd,port=1.1,usb_version=1",
+                   "usb-mouse,port=1.2,usb_version=1"]
+        tests.append(pool.submit(run, test_mouse, "mouse", 1280, 720, None, devices))
         tests.append(pool.submit(test_with_card, new_machine, build, font))
         tests.append(pool.submit(test_card, new_machine, build))
         for test in tests:

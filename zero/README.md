@@ -43,7 +43,8 @@ Run these from this directory:
 | `make docs` | Rebuilds the code walkthrough |
 
 You can type in the terminal, which is the serial port, or in the QEMU window, which is
-a USB keyboard.
+a USB keyboard and mouse. Click in the window to give it the mouse. QEMU shows the keys that
+give it back in the window's title.
 
 QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`.
 It keeps its contents from one run to the next. Delete it to start over.
@@ -55,7 +56,8 @@ It keeps its contents from one run to the next. Delete it to start over.
 3. Connect a display to the mini HDMI port.
 4. Connect a USB keyboard to the micro-USB port marked **USB**, the one closer to the
    middle of the board. This takes an adapter from micro-USB to a normal USB socket, often
-   called an "OTG" adapter. The other port, marked **PWR IN**, is for power.
+   called an "OTG" adapter. The other port, marked **PWR IN**, is for power. To use a mouse
+   too, connect both to a USB hub.
 5. Power on the Pi. The green LED should turn on and off every half second, and the boot
    messages and a prompt should appear. Type `help` for a list of commands.
 
@@ -68,10 +70,10 @@ Programs can change what is on the card, so use one with nothing important on it
 | The LED doesn't blink steadily | The kernel isn't running. Check the files on the card |
 | The LED blinks fast | The kernel crashed. The screen says why |
 | `usb     nothing is plugged in` | Check the adapter, and that it's the right port. You can plug the keyboard in while the Pi is on |
-| `usb     ... is not a keyboard` | It found something else, or a keyboard that doesn't support the simple "boot" protocol |
+| `usb     ... is not a keyboard or mouse` | It found something else, or one that doesn't support the simple "boot" protocol |
 | `usb     ... failed: ...` | Something is there, but the driver couldn't talk to it. The number says what the controller reported |
 
-Bluetooth keyboards don't work. Wireless ones with a USB receiver should.
+Bluetooth keyboards and mice don't work. Wireless ones with a USB receiver should.
 
 ### The serial port
 

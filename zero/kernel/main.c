@@ -3,7 +3,6 @@
 #include "arch/trap.h"
 #include "file.h"
 #include "hal.h"
-#include "keyboard.h"
 #include "kprintf.h"
 #include "pages.h"
 #include "panic.h"
@@ -30,7 +29,7 @@ static void tick(void)
         led_set(ticks / TICKS_PER_BLINK % 2);
     threads_tick();
     processes_tick();
-    keyboard_tick();
+    usb_tick();
 }
 
 void kernel_main(void)
