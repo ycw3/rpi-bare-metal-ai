@@ -13,7 +13,7 @@
 #include "signals.h"
 #include "thread.h"
 
-#define MAX_FDS 16
+#define MAX_FDS 32
 
 // A program's memory, from USER_START up: its code and variables, the heap, free space,
 // what it got from mmap(), and its stack. The heap grows up and mmap() hands out memory

@@ -202,6 +202,17 @@ static int seek(struct file *file, uint32_t position)
     return 0;
 }
 
+// Files already consist of pages. Sharing one only means that more programs see it.
+static void *get_page(struct file *file, uint32_t number)
+{
+    struct node *node = file->data;
+    if (number >= MAX_PAGES || number * PAGE_SIZE >= node->size)
+        return NULL;
+    if (!node->contents[number]) // a part that was never written
+        node->contents[number] = page_alloc();
+    return node->contents[number];
+}
+
 static int resize(struct file *file, uint32_t size)
 {
     struct node *node = file->data;
@@ -249,6 +260,7 @@ static const struct file_operations file_operations = {
     .write = file_write_ram,
     .info = open_info,
     .seek = seek,
+    .page = get_page,
     .resize = resize,
     .close = close,
 };

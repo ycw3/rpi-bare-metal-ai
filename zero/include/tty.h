@@ -17,5 +17,9 @@ void tty_key_typed(char c);
 // shell does, it starts a new line instead, and the reader gets an empty one.
 int tty_read(char *buffer, size_t size);
 
+// Whether reading would have to wait. See poll() in file.h. Someone has to call this or
+// tty_read() for the user to see what they type.
+int tty_poll(void);
+
 void tty_set_foreground(int group);
 int tty_get_foreground(void);

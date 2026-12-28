@@ -15,4 +15,5 @@ void input_mouse(uint8_t buttons, int x, int y, int wheel);
 // For /dev/input. Only one program can have it open.
 int input_open(struct file *file);
 int input_read(struct file *file, void *buffer, size_t size);
+int input_poll(struct file *file);
 void input_close(struct file *file);

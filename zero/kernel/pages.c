@@ -1,5 +1,7 @@
 #include "pages.h"
 
+#include <stdbool.h>
+
 #include "arch/mmu.h"
 #include "kstring.h"
 
@@ -15,10 +17,28 @@ static size_t returned_count;
 // putting all 100,000 or so on the list when the kernel starts.
 static uintptr_t unused, unused_end;
 
+// How many users each page has, apart from the first. A program can map the same page many
+// thousand times, so a small type would not do. The Pi has 512 MB.
+#define MAX_PAGES (512u * 1024 * 1024 / PAGE_SIZE)
+static uint32_t other_users[MAX_PAGES];
+
+static uintptr_t first_page;
+
 void pages_init(uintptr_t start, uintptr_t end)
 {
-    unused = PAGE_ROUND_UP(start);
+    first_page = unused = PAGE_ROUND_UP(start);
     unused_end = PAGE_ROUND_DOWN(end);
+}
+
+static bool is_ours(const void *page)
+{
+    return (uintptr_t)page >= first_page && (uintptr_t)page < unused_end;
+}
+
+void page_share(void *page)
+{
+    if (is_ours(page))
+        other_users[(uintptr_t)page / PAGE_SIZE]++;
 }
 
 void *page_alloc(void)
@@ -39,6 +59,14 @@ void *page_alloc(void)
 
 void page_free(void *page)
 {
+    if (!is_ours(page))
+        return;
+    uint32_t *others = &other_users[(uintptr_t)page / PAGE_SIZE];
+    if (*others > 0) {
+        --*others;
+        return;
+    }
+
     struct free_page *free = page;
     free->next = returned;
     returned = free;

@@ -3,15 +3,20 @@
 #include "kerrno.h"
 #include "kstring.h"
 
-#define MAX_OPEN_FILES 64
+#define MAX_OPEN_FILES 256
 
 static struct file files[MAX_OPEN_FILES];
+
+// This is where the C library puts the files that shm_open() makes. They have no contents
+// outside of memory, so they belong in the RAM filesystem, although /dev is another one.
+#define MEMORY_PATH "/dev/shm"
 
 // Which filesystem is where. The first match counts, so the root comes last.
 static const struct mount {
     const char *path;
     const struct filesystem *filesystem;
 } mounts[] = {
+    { MEMORY_PATH, &ram_filesystem },
     { "/dev", &device_filesystem },
     { "/sd", &fat_filesystem },
     { "", &ram_filesystem },
@@ -20,9 +25,11 @@ static const struct mount {
 void files_init(void)
 {
     // Listing / shows what is in the RAM filesystem. It needs a directory for each of
-    // the other filesystems, or they would be there but not show up.
-    for (const struct mount *mount = mounts; mount->path[0]; mount++)
+    // the other filesystems, or they would be there but not show up. /dev/shm comes last,
+    // because it is inside another one.
+    for (const struct mount *mount = mounts + 1; mount->path[0]; mount++)
         ram_filesystem.make_directory(mount->path);
+    ram_filesystem.make_directory(MEMORY_PATH);
 }
 
 // Finds the filesystem for a path, and the rest of the path inside it.
@@ -33,7 +40,9 @@ static const struct filesystem *find_filesystem(const char *path, const char **r
         size_t length = kstrlen(mount->path);
         if (memcmp(path, mount->path, length) == 0
             && (path[length] == '/' || path[length] == '\0')) {
-            *rest = path[length] ? path + length : "/";
+            // The RAM filesystem has everything where it seems to be.
+            *rest = mount->filesystem == &ram_filesystem ? path
+                  : path[length] ? path + length : "/";
             return mount->filesystem;
         }
     }

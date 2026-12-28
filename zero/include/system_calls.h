@@ -14,6 +14,10 @@
 
 // file_calls.c
 struct file *get_file(int fd); // the file behind a descriptor of this process, or NULL
+// Gives an open file a descriptor. If there is none left, it closes the file.
+int add_file(struct file *file, bool close_on_exec);
+int sys_sendto(int fd, uintptr_t buffer, size_t size, int flags);
+int sys_recvfrom(int fd, uintptr_t buffer, size_t size, int flags);
 int sys_read(int fd, uintptr_t buffer, size_t size);
 int sys_write(int fd, uintptr_t buffer, size_t size);
 int sys_readv(int fd, uintptr_t parts, size_t count);
@@ -42,6 +46,18 @@ int sys_chdir(uintptr_t path);
 int sys_getcwd(uintptr_t buffer, size_t size);
 int sys_access(uintptr_t path);
 int sys_readlink(uintptr_t path);
+
+// poll.c
+int sys_poll(uintptr_t requests, unsigned count, int milliseconds);
+
+// socket.c
+int sys_socket(int domain, int type);
+int sys_socketpair(int domain, int type, uintptr_t result);
+int sys_bind(int fd, uintptr_t address, size_t size);
+int sys_listen(int fd);
+int sys_connect(int fd, uintptr_t address, size_t size);
+int sys_accept4(int fd, uintptr_t address, uintptr_t size_address, int flags);
+int sys_shutdown(int fd, int how);
 
 // memory_calls.c
 int sys_brk(uintptr_t end);

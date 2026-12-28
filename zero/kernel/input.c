@@ -2,6 +2,7 @@
 
 #include "arch/cpu.h"
 #include "kerrno.h"
+#include "poll.h"
 #include "thread.h"
 #include "tty.h"
 
@@ -19,6 +20,7 @@ static void add(struct input_event event)
         return; // it's full, so the program probably doesn't work any more
     events[events_added++ % EVENTS_SIZE] = event;
     threads_wake(events);
+    poll_changed();
 }
 
 void input_key(uint8_t key, uint8_t modifiers, char character, bool is_down)
@@ -63,6 +65,12 @@ int input_open(struct file *file)
     events_taken = events_added; // forget what is left from the last time
     is_open = true;
     return 0;
+}
+
+int input_poll(struct file *file)
+{
+    (void)file;
+    return events_added != events_taken ? POLLIN : 0;
 }
 
 void input_close(struct file *file)

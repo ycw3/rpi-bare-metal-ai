@@ -32,6 +32,11 @@
 #define PAGE_USER_READ  (2u << 4) // and the kernel may read and write
 #define PAGE_USER_WRITE (3u << 4) // contains the bit of PAGE_USER_READ
 
+// The CPU calls this bit "not global". It is for telling the memory of different processes
+// apart in its own list of translations, which we empty whenever the process changes. So
+// the bit makes no difference, and we can use it to remember something about the page.
+#define PAGE_IS_SHARED (1u << 11)
+
 #define GPU_MEMORY_END 0x20000000u
 #define DEVICES_START  0x20000000u
 #define DEVICES_END    0x21000000u
@@ -119,8 +124,9 @@ void mmu_table_init(uint32_t *table)
 static uint32_t program_page_flags(unsigned flags)
 {
     uint32_t access = flags & MAP_WRITE ? PAGE_USER_WRITE
-                    : flags ? PAGE_USER_READ : PAGE_KERNEL;
-    return PAGE | PAGE_CACHED | access | (flags & MAP_EXECUTE ? 0 : PAGE_NO_EXECUTE);
+                    : flags & (MAP_READ | MAP_EXECUTE) ? PAGE_USER_READ : PAGE_KERNEL;
+    return PAGE | PAGE_CACHED | access | (flags & MAP_EXECUTE ? 0 : PAGE_NO_EXECUTE)
+         | (flags & MAP_IS_SHARED ? PAGE_IS_SHARED : 0);
 }
 
 bool mmu_map(uint32_t *table, uintptr_t address, void *page, unsigned flags)
@@ -151,7 +157,7 @@ bool mmu_protect(uint32_t *table, uintptr_t address, unsigned flags)
     if (!entry || !*entry)
         return false;
     uintptr_t page = PAGE_ROUND_DOWN(*entry);
-    set_entry(entry, page | program_page_flags(flags));
+    set_entry(entry, page | program_page_flags(flags) | (*entry & PAGE_IS_SHARED));
     cpu_forget_translations();
     if (flags & MAP_EXECUTE) {
         // What the program wrote there may still be in the data cache, and what was there
@@ -190,6 +196,11 @@ bool mmu_table_copy(uint32_t *to, const uint32_t *from)
             if (!second[i])
                 continue;
             uint32_t *entry = find_entry(to, mb * MEGABYTE + i * PAGE_SIZE, true);
+            if (entry && (second[i] & PAGE_IS_SHARED)) {
+                page_share((void *)PAGE_ROUND_DOWN(second[i]));
+                set_entry(entry, second[i]);
+                continue;
+            }
             void *page = entry ? page_alloc() : NULL;
             if (!page)
                 return false;

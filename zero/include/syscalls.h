@@ -44,10 +44,12 @@
 #define SYS_MPROTECT        125 // (address, size, protection)
 #define SYS_GETPGID         132 // (pid) -> group
 #define SYS_LLSEEK          140 // (fd, offset / 2^32, rest, int64_t *position, from)
+#define SYS_MSYNC           144 // (address, size, flags)
 #define SYS_READV           145 // (fd, struct buffer_part *parts, count) -> bytes read
 #define SYS_WRITEV          146 // (fd, struct buffer_part *parts, count) -> bytes written
 #define SYS_SCHED_YIELD     158 // () lets another thread run
 #define SYS_NANOSLEEP       162 // (struct time32 *time, struct time32 *remaining)
+#define SYS_POLL            168 // (struct poll_request *list, count, milliseconds) -> ready
 #define SYS_RT_SIGRETURN    173 // the same as SYS_SIGRETURN
 #define SYS_RT_SIGACTION    174 // (signal, new action, old action, size of a signal set)
 #define SYS_RT_SIGPROCMASK  175 // (how, new set, old set, size)
@@ -72,8 +74,18 @@
 #define SYS_SET_TID_ADDRESS 256 // (address) see clear_at_end in thread.h -> thread id
 #define SYS_CLOCK_GETRES    264 // (clock, struct time32 *resolution)
 #define SYS_CLOCK_NANOSLEEP 265 // (clock, flags, struct time32 *time, *remaining)
+#define SYS_SOCKET          281 // (domain, type, protocol) -> fd
+#define SYS_BIND            282 // (fd, struct socket_address *address, size)
+#define SYS_CONNECT         283 // (fd, struct socket_address *address, size)
+#define SYS_LISTEN          284 // (fd, how many may wait)
+#define SYS_ACCEPT          285 // (fd, struct socket_address *address, size *) -> fd
+#define SYS_SOCKETPAIR      288 // (domain, type, protocol, int fds[2])
+#define SYS_SENDTO          290 // (fd, buffer, size, flags, address, size) -> bytes written
+#define SYS_RECVFROM        292 // (fd, buffer, size, flags, address, size *) -> bytes read
+#define SYS_SHUTDOWN        293 // (fd, how)
 #define SYS_DUP3            358 // (fd, new fd, flags) -> new fd
 #define SYS_PIPE2           359 // (int fds[2], flags)
+#define SYS_ACCEPT4         366 // the same as SYS_ACCEPT, with flags for the new fd
 #define SYS_STATX           397 // (fd, path, flags, mask, struct statx *info)
 #define SYS_CLOCK_GETTIME64 403 // (clock, struct time64 *time)
 #define SYS_CLOCK_NANOSLEEP_TIME64 407 // like 265, but with struct time64

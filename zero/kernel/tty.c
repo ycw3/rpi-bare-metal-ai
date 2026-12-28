@@ -7,6 +7,7 @@
 #include "hal.h"
 #include "kerrno.h"
 #include "kstring.h"
+#include "poll.h"
 #include "process.h"
 
 #define KEY_CTRL_C    3
@@ -25,13 +26,8 @@ static volatile unsigned keys_added, keys_taken;
 #define LINE_SIZE 256
 static char line[LINE_SIZE];
 static size_t line_length, line_used;
-static bool busy; // a process is in the middle of tty_read()
-
-// The line isn't complete, because the process that was reading it got a signal. The next
-// one to read continues it...
-static bool line_is_unfinished;
-// ...unless the signal was from Ctrl-C.
-static volatile bool line_was_dropped;
+static bool line_is_complete;
+static volatile bool line_was_dropped; // Ctrl-C has stopped the program that it was for
 
 static int foreground;
 
@@ -46,6 +42,7 @@ void tty_key_typed(char c)
     if (keys_added - keys_taken < KEYS_SIZE) // if it's full, drop it
         keys[keys_added++ % KEYS_SIZE] = c;
     threads_wake(keys);
+    poll_changed();
 }
 
 void tty_init(void)
@@ -63,82 +60,75 @@ int tty_get_foreground(void)
     return foreground;
 }
 
-// Returns the next key, or a negative error number.
-static int get_key(void)
+// Handles one key while the user edits the line.
+static void edit_line(char c)
 {
-    int result = 0;
-    uint32_t before = cpu_interrupts_block();
-    while (!result && keys_added == keys_taken) {
-        if (!thread_wait(keys))
-            result = -ERESTART;
+    if (c == '\r') // the Enter key
+        c = '\n';
+
+    if (c == KEY_CTRL_C) { // nobody wanted to be stopped, so start again
+        console_putc('^');
+        console_putc('C');
+        line_length = 0;
+        c = '\n';
     }
-    if (!result)
-        result = (unsigned char)keys[keys_taken++ % KEYS_SIZE];
-    cpu_interrupts_restore(before);
-    return result;
+
+    if (c == KEY_CTRL_D) {
+        line_is_complete = true;
+    } else if (c == KEY_BACKSPACE || c == KEY_DELETE) {
+        if (line_length > 0) {
+            line_length--;
+            console_putc('\b'); // step back,
+            console_putc(' ');  // cover the character,
+            console_putc('\b'); // and step back again
+        }
+    } else if (c == '\n' || line_length < LINE_SIZE - 1) { // keep room for \n
+        line[line_length++] = c;
+        console_putc(c);
+        line_is_complete = c == '\n';
+    }
 }
 
-static int edit_line(void)
+// Handles all keys that have been typed so far, or as many as it takes to complete a line.
+// Returns whether there is one. This never waits.
+static bool have_line(void)
 {
-    if (!line_is_unfinished || line_was_dropped)
-        line_length = line_used = 0;
-    line_is_unfinished = line_was_dropped = false;
-    for (;;) {
-        int c = get_key();
-        if (c < 0) {
-            line_is_unfinished = true;
-            return c;
-        }
-        if (c == '\r') // the Enter key
-            c = '\n';
-
-        if (c == KEY_CTRL_C) {
-            console_putc('^');
-            console_putc('C');
+    if (line_was_dropped) {
+        line_was_dropped = false;
+        if (!line_is_complete)
             line_length = 0;
-            c = '\n';
-        }
-
-        if (c == KEY_CTRL_D) {
-            return 0;
-        } else if (c == KEY_BACKSPACE || c == KEY_DELETE) {
-            if (line_length > 0) {
-                line_length--;
-                console_putc('\b'); // step back,
-                console_putc(' ');  // cover the character,
-                console_putc('\b'); // and step back again
-            }
-        } else if (c == '\n' || line_length < LINE_SIZE - 1) { // keep room for \n
-            line[line_length++] = c;
-            console_putc(c);
-            if (c == '\n')
-                return 0;
-        }
     }
+    while (!line_is_complete && keys_taken != keys_added)
+        edit_line(keys[keys_taken++ % KEYS_SIZE]);
+    return line_is_complete;
 }
 
 int tty_read(char *buffer, size_t size)
 {
-    uint32_t before = cpu_interrupts_block();
-    while (busy) {
-        if (!thread_wait(&busy)) {
-            cpu_interrupts_restore(before);
+    while (!have_line()) {
+        // Keys come from interrupts. One may have been pressed since we looked.
+        bool undisturbed = true;
+        uint32_t before = cpu_interrupts_block();
+        if (keys_added == keys_taken)
+            undisturbed = thread_wait(keys);
+        cpu_interrupts_restore(before);
+        if (!undisturbed)
             return -ERESTART;
-        }
     }
-    busy = true;
-    cpu_interrupts_restore(before);
 
-    int error = 0;
-    if (line_is_unfinished || line_used == line_length)
-        error = edit_line();
-    size_t count = error ? 0 : line_length - line_used;
+    size_t count = line_length - line_used;
     if (count > size)
         count = size;
     memcpy(buffer, line + line_used, count);
     line_used += count;
+    if (line_used == line_length) {
+        line_length = line_used = 0;
+        line_is_complete = false;
+    }
+    return count;
+}
 
-    busy = false;
-    threads_wake(&busy);
-    return error ? error : (int)count;
+int tty_poll(void)
+{
+    return have_line() ? POLLIN | POLLOUT : POLLOUT;
 }

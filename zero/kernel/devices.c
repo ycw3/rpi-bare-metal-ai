@@ -14,6 +14,12 @@ static int console_read(struct file *file, void *buffer, size_t size)
     return tty_read(buffer, size);
 }
 
+static int console_poll(struct file *file)
+{
+    (void)file;
+    return tty_poll();
+}
+
 static int console_write(struct file *file, const void *buffer, size_t size)
 {
     (void)file;
@@ -50,7 +56,7 @@ static const struct device {
     {
         .name = "console",
         .operations = { .read = console_read, .write = console_write, .info = device_info,
-                        .is_terminal = true },
+                        .poll = console_poll, .is_terminal = true },
     },
     {
         .name = "null",
@@ -58,7 +64,8 @@ static const struct device {
     },
     {
         .name = "input",
-        .operations = { .read = input_read, .close = input_close, .info = device_info },
+        .operations = { .read = input_read, .close = input_close, .poll = input_poll,
+                        .info = device_info },
         .open = input_open,
     },
 };

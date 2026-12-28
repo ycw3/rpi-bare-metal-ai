@@ -335,6 +335,31 @@ released, and where the mouse went. So it goes around the terminal.
 **On the real Pi.** There is only one USB port, so a keyboard and a mouse need a hub, or a
 wireless receiver that is both.
 
+## Stage 15: programs that work together
+
+**What it adds.** The second stage towards windows. Several programs can use the same
+memory, programs that weren't started together can connect to each other, and a program can
+wait for several things at once.
+
+**Read it in this order**
+
+1. `test_shared_memory()`, `test_sockets()` and `test_poll()` in `user/ipctest.c`: what is
+   possible now.
+2. `share_pages()` in `kernel/memory_calls.c`, then `get_page()` in `kernel/ramfs.c`: a file
+   in memory already consists of pages, so sharing it is easy.
+3. `page_share()` in `kernel/pages.c`: when several users have the same page, somebody has
+   to count them.
+4. `kernel/socket.c`: a connection is two pipes, one for each direction.
+5. `kernel/poll.c`: waiting for anything to happen, and then looking what it was.
+
+**The idea to take away.** Keeping programs apart was a lot of work, and now we open small,
+controlled gaps. Memory is the fast way to pass on a lot of data, such as a picture. Messages
+are the way to say that it's ready.
+
+**Try it.** Every window will need one connection and one piece of shared memory. How much
+memory is that for a window of 640x480 pixels, with 4 bytes each? And how much would have to
+be copied without sharing, for each change?
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:
@@ -343,8 +368,7 @@ This is a useful part of POSIX, not all of it. The larger gaps:
 |---|---|
 | Stopping and continuing processes | Ctrl-Z, `fg` and `bg` |
 | Users and permissions | Everyone may do everything |
-| `poll`, `select`, sockets | Programs that use them build, but these calls fail |
-| Memory shared between processes | `mmap` only gives a process memory of its own |
+| `select`, and sockets to other computers | Programs that use them build, but these calls fail |
 | File times and inode numbers | `stat` reports 0 for them |
 | Terminal settings (`termios`) | No full-screen programs, such as editors |
 | A clock | Time starts at 0 when the Pi is turned on |

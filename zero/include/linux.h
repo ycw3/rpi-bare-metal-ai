@@ -30,6 +30,7 @@
 #define FILE_DEVICE    0020000
 #define FILE_DIRECTORY 0040000
 #define FILE_REGULAR   0100000
+#define FILE_SOCKET    0140000
 
 struct time32 { // struct timespec, in system calls from before 2038 was a worry
     int32_t seconds, nanoseconds;
@@ -88,6 +89,36 @@ struct buffer_part {
 #define MAP_PRIVATE   0x02 // nobody else does
 #define MAP_FIXED     0x10 // at exactly this address
 #define MAP_ANONYMOUS 0x20 // not from a file: empty
+
+// For poll().
+struct poll_request {
+    int32_t fd;     // negative ones are skipped
+    int16_t wanted; // what the program is waiting for
+    int16_t found;  // what has happened
+};
+
+#define POLLIN   0x01 // there is something to read
+#define POLLOUT  0x04 // there is room to write
+#define POLLERR  0x08 // nobody reads what would be written
+#define POLLHUP  0x10 // nobody will write any more
+#define POLLNVAL 0x20 // not an open file
+
+// For sockets. The type can also contain O_NONBLOCK and O_CLOEXEC.
+#define AF_UNIX     1 // between programs on the same computer
+#define SOCK_STREAM 1
+
+#define SOCKET_NAME_SIZE 108
+struct socket_address {
+    uint16_t family;
+    char name[SOCKET_NAME_SIZE];
+};
+
+#define MSG_DONTWAIT 0x0040
+#define MSG_NOSIGNAL 0x4000 // no SIGPIPE if nobody reads this
+
+#define SHUT_RD   0
+#define SHUT_WR   1
+#define SHUT_RDWR 2
 
 // Commands for fcntl().
 #define F_DUPFD         0

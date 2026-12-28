@@ -324,6 +324,12 @@ def test_signals(machine, font):
     run_checks(machine, "signaltest")
 
 
+def test_working_together(machine, font):
+    machine.wait_for(PROMPT)
+    run_checks(machine, "ipctest")
+    run_checks(machine, "ipctest")
+
+
 def test_threads(machine, font):
     machine.wait_for(PROMPT)
     run_checks(machine, "threadtest")
@@ -696,6 +702,7 @@ def main():
         tests.append(pool.submit(run, test_files, "files"))
         tests.append(pool.submit(run, test_signals, "signals"))
         tests.append(pool.submit(run, test_threads, "threads"))
+        tests.append(pool.submit(run, test_working_together, "processes that work together"))
         tests.append(pool.submit(run, test_fuzz, "fuzz"))
         tests.append(pool.submit(run, test_plugging, "plugging in"))
         tests += [
