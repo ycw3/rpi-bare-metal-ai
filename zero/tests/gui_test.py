@@ -10,7 +10,9 @@ Usage: gui_test.py <build directory> <QEMU command line>
 import concurrent.futures
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -127,11 +129,13 @@ class Desktop(Machine):
     def wait_for_text(self, text, color=BLACK, font="bold", count=1, where=lambda x, y: True):
         """Waits until the text is there this many times, counting only the places that
         `where` accepts. Returns the first one."""
-        deadline = time.monotonic() + TIMEOUT_SECONDS
+        start = time.monotonic()
         while (
             len(found := [at for at in self.find_text(text, color, font) if where(*at)]) != count
         ):
-            if time.monotonic() > deadline:
+            if time.monotonic() > start + 0.5 and len(found) < count:
+                self.move_to(self.width - 5, self.height - 20)  # it may cover the text
+            if time.monotonic() > start + TIMEOUT_SECONDS:
                 self.fail(f"{text!r} is there {len(found)} times instead of {count}")
         return found[0] if found else None
 
@@ -290,7 +294,6 @@ def test_notepad(desktop):
     # The clipboard, with the keyboard and with the mouse. A double click selects a word.
     x, y = desktop.wait_for_text("one", font="fixed")
     desktop.click(x, y, times=2)
-    desktop.move_to(400, 350)  # out of the way
     desktop.wait_for_text("one", font="fixed", color=WHITE)
     desktop.press_keys("ctrl", "x")
     desktop.press_keys("ctrl", "end")
@@ -396,20 +399,175 @@ def test_terminal(desktop):
     desktop.passed("closing")
 
 
+def test_program_manager(desktop):
+    small = {"font": "plain"}
+    desktop.start()
+    desktop.wait_for_text("Program Manager", color=WHITE)
+    desktop.wait_for_text("File Manager", color=WHITE, **small)  # selected
+
+    # Programs open next to it, and are closed again.
+    desktop.click_text("Doodle", times=2, **small)
+    desktop.wait_for_text("Doodle", color=WHITE)
+    desktop.press_keys("alt", "f4")
+    desktop.wait_for_text("Program Manager", color=WHITE)
+    desktop.click_text("Processes", times=2, **small)
+    light = {"color": "D0D0D0", "font": "fixed"}
+    desktop.wait_for_text("[The program has ended.]", **light)
+    desktop.wait_for_text("progman", **light)
+    desktop.press_keys("alt", "f4")
+    desktop.passed("starting programs")
+
+    # Groups are windows too. Minimize one, move another one, and arrange them again.
+    x, y = desktop.wait_for_text("Demos", color=WHITE)
+    desktop.click(x + 268, y)  # the second button from the right
+    desktop.wait_for_text("Mandelbrot", count=0, **small)
+    desktop.click_text("Demos", times=2, color=WHITE, **small)
+    desktop.wait_for_text("Mandelbrot", **small)
+    x, y = desktop.wait_for_text("Accessories")
+    desktop.drag(x + 60, y, x + 40, y + 100)
+    desktop.wait_for_text("Accessories", color=WHITE, where=lambda _, now: now == y + 100)
+    desktop.click_text("indow")
+    desktop.click_text("ile", where=lambda x, y: y > 60)
+    desktop.wait_for_text("Accessories", color=WHITE, where=lambda _, now: now == y)
+    desktop.passed("groups")
+
+    # With the keyboard, and with a command that doesn't exist.
+    desktop.press_keys("alt", "w")
+    desktop.press("1")
+    desktop.wait_for_text("Main", color=WHITE)
+    desktop.press_keys("right")
+    desktop.press_keys("right")
+    desktop.press("\r")
+    desktop.wait_for_text("Notepad - welcome.txt", color=WHITE)
+    desktop.press_keys("alt", "f4")
+    desktop.press_keys("alt", "f")
+    desktop.press("r")
+    desktop.wait_for_text("Command Line:")
+    desktop.press("nosuch\r")
+    desktop.wait_for_text("Cannot start nosuch.")
+    desktop.press("\r")
+    desktop.passed("the keyboard")
+
+    # The end asks first.
+    desktop.press_keys("alt", "f4")
+    desktop.wait_for_text("This will end your session.")
+    desktop.click_text("Cancel")
+    desktop.wait_for_text("This will end your session.", count=0)
+    desktop.press_keys("alt", "f4")
+    desktop.click_text("OK")
+    desktop.wait_for_pixel(300, 460, BLACK)
+    desktop.passed("ending the session")
+
+
+def test_file_manager(desktop):
+    desktop.start("win winfile")
+    desktop.wait_for_text("File Manager - /", color=WHITE)
+    desktop.wait_for_text("welcome.txt")
+    desktop.wait_for_text("bin", color=WHITE)  # on the right, where it is selected
+
+    # On the left, a double click opens a directory. On the right, it goes there.
+    desktop.click_text("tmp", times=2, where=lambda x, y: x < 280)
+    desktop.wait_for_text("File Manager - /tmp", color=WHITE)
+    desktop.wait_for_text("0 files, 0 bytes", font="plain")
+
+    # Create a directory, copy a file into it, rename it, and delete everything again.
+    desktop.click_text("ile")
+    desktop.press("e")
+    desktop.wait_for_text("Create Directory", color=WHITE)
+    desktop.press("new\r")
+    desktop.wait_for_text("new", count=2)
+    desktop.click_text("emory")
+    desktop.wait_for_text("File Manager - /", color=WHITE)
+    desktop.click_text("welcome.txt")
+    desktop.press_keys("alt", "f")
+    desktop.press("c")
+    desktop.wait_for_text("Copy welcome.txt to:")
+    desktop.press("/tmp/new/copy\r")
+    desktop.wait_for_text("Copy welcome.txt to:", count=0)
+    desktop.run_command("cat /tmp/new/copy", "Welcome! This file was built into the kernel.\n")
+    desktop.click_text("tmp", where=lambda x, y: x < 280)
+    desktop.click_text("new", times=2, where=lambda x, y: x > 280)
+    desktop.wait_for_text("1 file, 46 bytes", font="plain")
+    desktop.press_keys("down")
+    desktop.press_keys("alt", "f")
+    desktop.press("n")
+    desktop.wait_for_text("Rename copy to:")
+    desktop.press("/tmp/other\r")
+    desktop.wait_for_text("0 files, 0 bytes", font="plain")
+    desktop.press("\r")  # ".." is the only thing left
+    desktop.wait_for_text("other")
+    desktop.click_text("other")
+    desktop.press_keys("delete")
+    desktop.wait_for_text("Delete /tmp/other?")
+    desktop.press("y")
+    desktop.wait_for_text("other", count=0)
+    desktop.click_text("new", where=lambda x, y: x > 280)
+    desktop.press_keys("delete")
+    desktop.press("y")
+    desktop.wait_for_text("new", count=0)
+    desktop.run_command("ls /tmp", "")
+    desktop.passed("changing files")
+
+    # Files open in the program that fits: a text, a program with windows, one without.
+    desktop.click_text("emory")
+    desktop.click_text("welcome.txt", times=2)
+    desktop.wait_for_text("Notepad - welcome.txt", color=WHITE)
+    desktop.press_keys("alt", "f4")
+    desktop.click_text("bin", where=lambda x, y: x < 280)
+    desktop.wait_for_text("File Manager - /bin", color=WHITE)
+    x, y = desktop.wait_for_text("catch")  # typing a letter goes to the next row that has it
+    desktop.click(x, y)
+    desktop.press("d\r")
+    desktop.wait_for_text("Doodle", color=WHITE)
+    desktop.press_keys("alt", "f4")
+    desktop.press("free\r")
+    desktop.wait_for_text("[The program has ended.]", color="D0D0D0", font="fixed")
+    desktop.press_keys("alt", "f4")
+    desktop.passed("opening files")
+
+    desktop.click_text("D card")
+    desktop.wait_for_text("readme.txt")
+    desktop.click_text("readme.txt", times=2)
+    desktop.wait_for_text("Notepad - readme.txt", color=WHITE)
+    desktop.press_keys("alt", "f4")
+    desktop.passed("the SD card")
+
+
+def test_large_screen(desktop):
+    desktop.start()
+    # Every pixel is 2x2 pixels on this screen, so the text can't be found as usual.
+    desktop.wait_for_pixel(400, 60, NAVY)  # the title of the Program Manager
+    data = desktop.take_screenshot()
+    row = desktop.width * 3
+    assert all(data[y * row : (y + 1) * row] == data[(y + 1) * row : (y + 2) * row]
+               for y in range(0, desktop.height, 2))
+    desktop.passed("everything is twice as large")
+
+
 TESTS = {
     "windows": test_windows,
     "several programs": test_many_programs,
     "Notepad": test_notepad,
     "terminal": test_terminal,
+    "Program Manager": test_program_manager,
+    "File Manager": test_file_manager,
+    "1920x1080": test_large_screen,
 }
 
 
 def main():
     build, *command = sys.argv[1:]
 
-    def run(test, name, width=640, height=480, card=None):
-        with Desktop(name, command, width, height, card, USB) as desktop:
-            test(desktop)
+    def run(test, name):
+        width, height = (1920, 1080) if test is test_large_screen else (640, 480)
+        with tempfile.TemporaryDirectory() as directory:
+            card = os.path.join(directory, "card.img")
+            subprocess.check_call([
+                os.path.join(build, "make_card"), "create", card,
+                "readme.txt=user/card/readme.txt",
+            ])  # fmt: skip
+            with Desktop(name, command, width, height, card, USB) as desktop:
+                test(desktop)
 
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         only = os.environ.get("ONLY")

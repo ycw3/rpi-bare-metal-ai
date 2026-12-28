@@ -90,6 +90,6 @@ int main(void)
         return 1;
     window->draw = draw;
     window->mouse = mouse;
-    window_set_icon(window, "notepad");
+    window_set_icon(window, "paint");
     return gui_run();
 }

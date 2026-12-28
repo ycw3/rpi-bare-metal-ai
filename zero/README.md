@@ -1,7 +1,8 @@
 # Raspberry Pi Zero W
 
 A small Unix-like system: a shell, pipes, files in memory and on the SD card, and
-programs written in ordinary C, each in memory of its own. They use musl, a C library made
+programs written in ordinary C, each in memory of its own. It also has windows, in the style
+of 1992. They use musl, a C library made
 for Linux, unchanged. The system uses the HDMI screen, a USB keyboard and the serial port.
 
 - [STAGES.md](STAGES.md) explains how it was built, step by step, and what is missing.
@@ -36,7 +37,7 @@ Run these from this directory:
 |---|---|
 | `make` | Builds `build/kernel.img`. The first time, this takes a minute longer, for the C library |
 | `make run` | Runs it in QEMU: the screen in a window, the serial port in your terminal (Ctrl-C quits) |
-| `make test` | Boots it in QEMU and tests everything from the screen to the shell |
+| `make test` | Boots it in QEMU and tests everything from the screen to the windows |
 | `make debug` | Runs it in QEMU, paused; then use `make gdb` in a second terminal |
 | `make sdcard` | Collects the files for a real Pi in `build/sdcard/` |
 | `make where ADDR=0x...` | Shows which source line an address from a crash report is |
@@ -48,6 +49,23 @@ give it back in the window's title.
 
 QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`.
 It keeps its contents from one run to the next. Delete it to start over.
+
+### Windows
+
+Type `win`. The Program Manager opens, with icons for the other programs. When you close it,
+the text screen comes back.
+
+| Program | What it does |
+|---|---|
+| `progman` | The Program Manager. `user/files/progman.ini` says what it shows |
+| `winfile` | The File Manager |
+| `notepad` | Edits text files |
+| `terminal` | A shell in a window |
+| `doodle` | Draws with the mouse |
+
+Alt+Tab switches between windows, Alt+F4 closes one, and Alt with an underlined letter opens a
+menu. To resize a window, drag its border. The serial port keeps working as a text terminal
+all the time.
 
 ## Run on a real Zero W
 

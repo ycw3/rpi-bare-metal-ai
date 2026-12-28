@@ -454,9 +454,35 @@ that, and has a program at the other end.
 `count 1000` is running. The program gets the signal `SIGHUP`, for "hang up": once, terminals
 were connected by telephone.
 
+## Stage 20: the Program Manager and the File Manager
+
+**What it adds.** With these two, you can do everything with the mouse: start programs, look
+through the files, open them, copy, rename and delete them. `win` now starts the Program
+Manager.
+
+**Read it in this order**
+
+1. `user/files/progman.ini`: what the Program Manager shows.
+2. `draw()` and `press()` in `user/progman.c`: windows inside of a window. The window server
+   knows nothing about them. They use the same `gui/frame.c`.
+3. `launch_file()` in `user/gui/launch.c`: how to tell whether a program has windows.
+4. `show_in_tree()` and `open_entry()` in `user/winfile.c`.
+
+**The idea to take away.** Neither program can do anything that the others can't. The Program
+Manager uses `posix_spawn()`, as `system()` does, and the File Manager uses `rename()`, as
+`mv` does. There is one kernel, and the shell and the windows are two ways to ask it for the
+same things.
+
+**Try it.** Add your own program to `user/files/progman.ini`. Or put a changed copy on the SD
+card, and the Program Manager uses that one, without building the kernel again. Then close the
+Program Manager: the text screen is still there, with everything as it was.
+
 ## What is still missing
 
-This is a useful part of POSIX, not all of it. The larger gaps:
+The windows have no sound, no way to change colors or fonts, and you can't drag files from one
+to another, for example. All of that is left for you.
+
+For the rest of the system, this is a useful part of POSIX, not all of it. The larger gaps:
 
 | Missing | What it means |
 |---|---|

@@ -52,7 +52,7 @@ SHELL = [
     ("echo $?", "127\n"),
     ("cat /nosuch", "cat: /nosuch: No such file or directory\n"),
     ("echo $? ; echo $?", "1\n0\n"),
-    ("ls /", "dev/\nsd/\nbin/\ntmp/\nwelcome.txt\n"),
+    ("ls /", "dev/\nsd/\nbin/\ntmp/\nprogman.ini\nwelcome.txt\n"),
     ("echo one > /tmp/a; echo two >> /tmp/a; cat /tmp/a", "one\ntwo\n"),
     ("wc < /tmp/a", "      2       2       8\n"),
     ("echo three > /tmp/a; cat < /tmp/a | cat | cat", "three\n"),
@@ -303,7 +303,7 @@ def test_card(new_machine, build):
 def test_files(machine, font):
     machine.wait_for(PROMPT)
     run_command(machine, "files", """\
-/ contains: dev/ sd/ bin/ tmp/ welcome.txt
+/ contains: dev/ sd/ bin/ tmp/ progman.ini welcome.txt
 /welcome.txt: Welcome! This file was built into the kernel.
 /missing.txt: No such file or directory
 /tmp/demo/notes.txt: Hello, file!

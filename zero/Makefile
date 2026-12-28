@@ -84,7 +84,7 @@ test: test-printf test-path test-boot test-gui
 test-boot: $(IMG) $(CARD)
 	$(PYTHON) tests/boot_test.py $(BUILD) $(QEMU) $(QEMUFLAGS)
 
-test-gui: $(IMG)
+test-gui: $(IMG) $(CARD)
 	$(PYTHON) tests/gui_test.py $(BUILD) $(QEMU) $(QEMUFLAGS)
 
 # Runs on this computer, not the Pi: compares our printf with the C library's.

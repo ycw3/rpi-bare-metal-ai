@@ -171,6 +171,15 @@ static void choose_place(struct window *w, const struct message *message)
             r.y = 30 + step;
         }
     }
+    if ((w->options & WINDOW_RESIZABLE)
+        && (r.width > desktop.width || r.height > desktop.height)) {
+        r.width = r.width > desktop.width ? desktop.width : r.width;
+        r.height = r.height > desktop.height ? desktop.height : r.height;
+        struct rect smaller = frame_contents(r, window_frame_flags(w));
+        send_message(w, &(struct message){
+            .type = MESSAGE_RESIZED, .width = smaller.width, .height = smaller.height,
+        });
+    }
     if (r.x + r.width > desktop.width)
         r.x = desktop.width - r.width;
     if (r.y + r.height > desktop.height)
