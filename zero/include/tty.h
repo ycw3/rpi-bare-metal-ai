@@ -18,3 +18,4 @@ void tty_key_typed(char c);
 int tty_read(char *buffer, size_t size);
 
 void tty_set_foreground(int group);
+int tty_get_foreground(void);

@@ -5,18 +5,21 @@ ENTRY(_start)
 
 PHDRS
 {
-    code PT_LOAD FLAGS(5); /* read, execute */
-    data PT_LOAD FLAGS(6); /* read, write */
+    code PT_LOAD FILEHDR PHDRS FLAGS(5); /* read, execute */
+    data PT_LOAD FLAGS(6);               /* read, write */
 }
 
 SECTIONS
 {
-    . = 0x40000000; /* USER_START in arch/mmu.h */
+    /* USER_START in arch/mmu.h. The program's own list of segments comes first. */
+    . = 0x40000000 + SIZEOF_HEADERS;
 
     .text : { *(.text .text.*) } :code
     .rodata : { *(.rodata .rodata.*) } :code
 
-    . = ALIGN(4096);
+    /* The data needs a page of its own in memory, because it has other permissions, but
+       not in the file. So move on by exactly one page. */
+    . = . + 4096;
     .data : { *(.data .data.*) } :data
     .bss : { *(.bss .bss.* COMMON) } :data
 

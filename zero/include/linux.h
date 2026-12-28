@@ -1,0 +1,122 @@
+// The constants and structures that programs and the kernel exchange. They have to be
+// exactly as in Linux on 32-bit ARM, down to the last byte, because that is what the C
+// library expects. Only the names are ours.
+//
+// The rest of that interface is in syscalls.h, signals.h and kerrno.h.
+#pragma once
+
+#include <stdint.h>
+
+// Flags for opening files. The first three are values of one two-bit field.
+#define O_RDONLY    0x0000
+#define O_WRONLY    0x0001
+#define O_RDWR      0x0002
+#define O_ACCMODE   0x0003
+#define O_CREAT     0x0040 // create the file if it doesn't exist
+#define O_EXCL      0x0080 // with O_CREAT: fail if it does exist
+#define O_TRUNC     0x0200 // throw away what was in it
+#define O_APPEND    0x0400 // always write at the end
+#define O_NONBLOCK  0x0800 // fail with EAGAIN instead of waiting
+#define O_DIRECTORY 0x4000 // fail if it isn't a directory
+#define O_CLOEXEC   0x80000 // close it when the process starts another program
+
+// Starting points for moving around in a file.
+#define SEEK_SET 0 // the start of the file
+#define SEEK_CUR 1 // the current position
+#define SEEK_END 2 // the end of the file
+
+// The type of a file, in the upper bits of its mode.
+#define FILE_PIPE      0010000
+#define FILE_DEVICE    0020000
+#define FILE_DIRECTORY 0040000
+#define FILE_REGULAR   0100000
+
+struct time32 { // struct timespec, in system calls from before 2038 was a worry
+    int32_t seconds, nanoseconds;
+};
+
+struct time64 {
+    int64_t seconds, nanoseconds;
+};
+
+// For statx(). Programs see it as struct stat.
+struct statx {
+    uint32_t mask; // which of the fields below are filled in
+    uint32_t block_size;
+    uint64_t attributes;
+    uint32_t link_count, user, group;
+    uint16_t mode, unused;
+    uint64_t number, size, blocks, attributes_mask;
+    struct {
+        int64_t seconds;
+        uint32_t nanoseconds, unused;
+    } accessed, created, changed, modified;
+    uint32_t device_major, device_minor, filesystem_major, filesystem_minor;
+    uint64_t reserved[14];
+};
+
+#define STATX_BASIC_STATS 0x7FF
+
+#define AT_FDCWD      (-100) // instead of a descriptor: start in the current directory
+#define AT_EMPTY_PATH 0x1000 // the path is empty: it's about the descriptor itself
+
+// For getdents64(). The next entry comes right after the \0 of the name, at a multiple
+// of 8.
+struct directory_record {
+    uint64_t number;
+    int64_t position; // of the next entry
+    uint16_t size;    // from the start of this entry to the next one
+    uint8_t type;     // the file type, shifted right by 12
+    char name[];
+};
+
+// For readv() and writev(), which read and write several buffers in one go.
+struct buffer_part {
+    uint32_t address, size;
+};
+
+#define MAX_BUFFER_PARTS 1024
+
+// Commands for fcntl().
+#define F_DUPFD         0
+#define F_GETFD         1
+#define F_SETFD         2
+#define F_GETFL         3
+#define F_SETFL         4
+#define F_DUPFD_CLOEXEC 1030
+
+#define FD_CLOEXEC 1
+
+// Requests for ioctl(), all about terminals.
+#define TIOCGPGRP  0x540F // (int *group) which processes Ctrl-C stops
+#define TIOCSPGRP  0x5410 // (const int *group)
+#define TIOCGWINSZ 0x5413 // (struct window_size *size)
+
+struct window_size {
+    uint16_t rows, columns, width, height;
+};
+
+#define CLOCK_REALTIME  0
+#define CLOCK_MONOTONIC 1
+
+#define WNOHANG 1 // for wait4(): don't wait
+
+struct signal_action {
+    uint32_t handler; // SIG_DFL, SIG_IGN or a function in the program
+    uint32_t flags;
+    uint32_t restorer; // what the handler returns to
+    uint64_t mask __attribute__((packed)); // which other signals have to wait
+};
+
+// What a new program finds on its stack, after its arguments and environment: a list of
+// numbers, each followed by a value. It ends with FACT_END.
+#define FACT_END          0
+#define FACT_HEADERS      3  // where the program's list of segments is in memory
+#define FACT_HEADER_SIZE  4  // the size of each entry in that list
+#define FACT_HEADER_COUNT 5
+#define FACT_PAGE_SIZE    6
+#define FACT_PLATFORM     15 // a string that names the CPU's architecture
+#define FACT_FEATURES     16 // what the CPU can do, one bit for each thing
+#define FACT_RANDOM       25 // the address of 16 random bytes
+
+#define FEATURE_THREAD_POINTER (1u << 15) // it has a register for the thread pointer

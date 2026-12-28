@@ -1,16 +1,14 @@
 // Reading directories. newlib leaves this header to the operating system.
 #pragma once
 
-#include "files.h"
-
 struct dirent {
     unsigned char d_type; // one of the DT_ values
-    char d_name[FILE_NAME_SIZE];
+    char d_name[256];
 };
 
-#define DT_CHR (FILE_DEVICE >> 12)
-#define DT_DIR (FILE_DIRECTORY >> 12)
-#define DT_REG (FILE_REGULAR >> 12)
+#define DT_CHR 2
+#define DT_DIR 4
+#define DT_REG 8
 
 typedef struct directory DIR;
 

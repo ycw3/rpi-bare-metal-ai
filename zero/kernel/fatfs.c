@@ -190,7 +190,24 @@ static int read_directory(struct file *file, struct directory_entry *entry)
         return 0;
     entry->type = found.fattrib & AM_DIR ? FILE_DIRECTORY : FILE_REGULAR;
     kstrlcpy(entry->name, found.fname, sizeof entry->name);
+    file->position++;
     return 1;
+}
+
+// FatFs can only go back to the start, so read everything before the new position again.
+static int seek_directory(struct file *file, uint32_t position)
+{
+    FRESULT result = f_readdir(&((struct open_file *)file->data)->directory, NULL);
+    if (result != FR_OK)
+        return error_number(result);
+    file->position = 0;
+    while (file->position < position) {
+        struct directory_entry skipped;
+        int found = read_directory(file, &skipped);
+        if (found != 1)
+            return found;
+    }
+    return 0;
 }
 
 static void close_directory(struct file *file)
@@ -202,6 +219,7 @@ static void close_directory(struct file *file)
 
 static const struct file_operations directory_operations = {
     .info = directory_info,
+    .seek = seek_directory,
     .read_directory = read_directory,
     .close = close_directory,
 };

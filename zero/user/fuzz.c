@@ -22,6 +22,15 @@
 static char buffer[8192];
 static char *list[] = { "x", "/tmp/fuzz", NULL, (char *)0x8000, buffer };
 
+static const int calls[] = {
+    SYS_FORK, SYS_READ, SYS_WRITE, SYS_OPEN, SYS_CLOSE, SYS_UNLINK, SYS_EXECVE, SYS_CHDIR,
+    SYS_LSEEK, SYS_GETPID, SYS_KILL, SYS_RENAME, SYS_MKDIR, SYS_RMDIR, SYS_DUP, SYS_PIPE,
+    SYS_BRK, SYS_IOCTL, SYS_SETPGID, SYS_DUP2, SYS_GETPPID, SYS_WAIT4, SYS_LLSEEK,
+    SYS_READV, SYS_WRITEV, SYS_NANOSLEEP, SYS_RT_SIGACTION, SYS_GETCWD, SYS_GETDENTS64,
+    SYS_FCNTL64, SYS_SET_TID_ADDRESS, SYS_DUP3, SYS_PIPE2, SYS_STATX, SYS_CLOCK_GETTIME64,
+    SYS_SET_TLS, SYS_PROCESS_INFO, SYS_FREE_PAGES, 9999,
+};
+
 static int random_argument(void)
 {
     static char *const paths[] = {
@@ -31,7 +40,7 @@ static int random_argument(void)
     static const uint32_t numbers[] = {
         0, 1, 2, 3, 4, 5, 15, 16, 17, 255, 4095, 4096, 0x7FFF, 0x8000, 0xFFFF,
         0x3FFFFFFF, 0x40000000, 0x40000001, 0x7FFEFFFF, 0x7FFFFFFC, 0x7FFFFFFF,
-        0x80000000, 0x20201000, 0xFFFFF000, 0xFFFFFFFC, 0xFFFFFFFF, 0x0601, 0x0A02,
+        0x80000000, 0x20201000, 0xFFFFF000, 0xFFFFFFFC, 0xFFFFFFFF, 0x0241, 0x0442,
     };
     switch (rand() % 6) {
     case 0:  return (int)paths[rand() % (sizeof paths / sizeof paths[0])];
@@ -47,16 +56,8 @@ static int random_argument(void)
 static int is_allowed(int number, int a)
 {
     switch (number) {
-    case SYS_EXIT:
-    case SYS_CRASH:
-    case SYS_SET_FOREGROUND: // Ctrl-C has to keep working
-        return 0;
     case SYS_KILL:
         return a > 5000; // the shell and init have lower numbers
-    case SYS_SLEEP:
-        return a >= 0 && a < 20;
-    case SYS_READ:
-        return a > 2; // not the terminal
     default:
         return 1;
     }
@@ -70,11 +71,14 @@ static void make_calls(int seed, int count)
     close(1); // it would fill the screen
     close(2);
     for (int i = 0; i < count; i++) {
-        int number = rand() % 45;
-        int a = random_argument(), b = random_argument(), c = random_argument();
-        if (!is_allowed(number, a))
+        int number = calls[rand() % (sizeof calls / sizeof calls[0])];
+        int arguments[6];
+        for (int j = 0; j < 6; j++)
+            arguments[j] = random_argument();
+        if (!is_allowed(number, arguments[0]))
             continue;
-        int result = raw_system_call(number, a, b, c);
+        int result = raw_system_call(number, arguments[0], arguments[1], arguments[2],
+                                     arguments[3], arguments[4], arguments[5]);
         if (number == SYS_FORK && result == 0)
             _exit(0);
         if (number == SYS_FORK && result > 0)

@@ -546,7 +546,7 @@ USB_SETUPS = {
 KERNEL_CRASHES = {
     "1": "undefined instruction 0xe7f000f0",
     "2": "tried to read address 0x00000000: nothing is mapped there",
-    "3": re.compile(r"tried to write address 0x0000\w{4}: not allowed"),
+    "3": re.compile(r"tried to write address 0x000\w{5}: not allowed"),
 }
 
 
@@ -556,7 +556,7 @@ def test_kernel_crash(number):
         machine.type(f"crash kernel {number}\r")
         machine.wait_for("*** Kernel crash: ")
         machine.wait_for(KERNEL_CRASHES[number])
-        machine.wait_for(re.compile(r"make where ADDR=0x0000\w{4}\r\n"))
+        machine.wait_for(re.compile(r"make where ADDR=0x000\w{5}\r\n"))
         machine.check_screen(font, "crash report")
 
     return test

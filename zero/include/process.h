@@ -22,6 +22,7 @@ struct process {
     int group;
 
     uint32_t *page_table;
+    uint32_t thread_pointer; // see sys_set_tls()
     uintptr_t heap_start, heap_end; // memory for malloc(), right after the program
 
     // Every process has a second stack, for when the kernel is working for it. This
@@ -37,6 +38,7 @@ struct process {
 
     // A file descriptor is an index into this array. NULL means it's not in use.
     struct file *files[MAX_FDS];
+    uint32_t close_on_exec; // one bit for each: close it in process_execute()
     char directory[PATH_SIZE]; // where relative paths start
 };
 

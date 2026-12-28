@@ -22,14 +22,45 @@
 #include "syscalls.h"
 #include "user.h"
 
-static int system_call(int number, int a, int b, int c)
+// The kernel's side of the interface is Linux's, and newlib isn't written for Linux. Where
+// the two use different numbers for the same thing, the functions below translate. These
+// have the same names in both, so get the kernel's under other names.
+enum { NEWLIB_APPEND = O_APPEND, NEWLIB_CREAT = O_CREAT, NEWLIB_TRUNC = O_TRUNC,
+       NEWLIB_EXCL = O_EXCL };
+#undef O_RDONLY
+#undef O_WRONLY
+#undef O_RDWR
+#undef O_ACCMODE
+#undef O_APPEND
+#undef O_CREAT
+#undef O_TRUNC
+#undef O_EXCL
+#undef O_NONBLOCK
+#undef O_CLOEXEC
+#undef O_DIRECTORY
+#undef AT_FDCWD
+#undef F_DUPFD_CLOEXEC
+#undef CLOCK_REALTIME
+#undef CLOCK_MONOTONIC
+#include "linux.h"
+
+int raw_system_call(int number, int a, int b, int c, int d, int e, int f)
 {
     register int r0 __asm__("r0") = a;
     register int r1 __asm__("r1") = b;
     register int r2 __asm__("r2") = c;
+    register int r3 __asm__("r3") = d;
+    register int r4 __asm__("r4") = e;
+    register int r5 __asm__("r5") = f;
     register int r7 __asm__("r7") = number;
-    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r7) : "memory");
+    __asm__ volatile("svc #0" : "+r"(r0)
+                     : "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r5), "r"(r7) : "memory");
     return r0;
+}
+
+static int system_call(int number, int a, int b, int c)
+{
+    return raw_system_call(number, a, b, c, 0, 0, 0);
 }
 
 // The kernel returns errors as negative numbers. POSIX functions return -1 and put
@@ -38,7 +69,13 @@ static int result(int value)
 {
     if (value >= 0)
         return value;
-    errno = -value;
+    switch (-value) {
+    case 36:  errno = ENAMETOOLONG; break;
+    case 38:  errno = ENOSYS; break;
+    case 39:  errno = ENOTEMPTY; break;
+    case 110: errno = ETIMEDOUT; break;
+    default:  errno = -value; break; // the others are the same
+    }
     return -1;
 }
 
@@ -46,7 +83,7 @@ static int result(int value)
 
 void _exit(int status)
 {
-    system_call(SYS_EXIT, status, 0, 0);
+    system_call(SYS_EXIT_GROUP, status, 0, 0);
     for (;;)
         ; // not reached, but the compiler doesn't know that
 }
@@ -63,8 +100,11 @@ int _write(int fd, const void *buffer, size_t size)
 
 int _open(const char *path, int flags, int mode)
 {
-    (void)mode; // there are no permissions
-    return result(system_call(SYS_OPEN, (int)path, flags, 0));
+    int kernel_flags = (flags & O_ACCMODE) | (flags & NEWLIB_APPEND ? O_APPEND : 0)
+                     | (flags & NEWLIB_CREAT ? O_CREAT : 0)
+                     | (flags & NEWLIB_TRUNC ? O_TRUNC : 0)
+                     | (flags & NEWLIB_EXCL ? O_EXCL : 0);
+    return result(system_call(SYS_OPEN, (int)path, kernel_flags, mode));
 }
 
 int _close(int fd)
@@ -77,47 +117,39 @@ int _lseek(int fd, int offset, int from)
     return result(system_call(SYS_LSEEK, fd, offset, from));
 }
 
-static int convert_info(int error, const struct file_info *info, struct stat *stat)
+static int get_info(int fd, const char *path, int flags, struct stat *stat)
 {
-    if (result(error) < 0)
+    struct statx info;
+    if (result(raw_system_call(SYS_STATX, fd, (int)path, flags, STATX_BASIC_STATS,
+                               (int)&info, 0)) < 0)
         return -1;
     memset(stat, 0, sizeof *stat);
-    stat->st_mode = info->type | 0755; // everyone may do everything
-    stat->st_size = info->size;
-    stat->st_nlink = 1;
+    stat->st_mode = info.mode;
+    stat->st_size = info.size;
+    stat->st_nlink = info.link_count;
     stat->st_blksize = 1024; // how much newlib reads and writes at once
     return 0;
 }
 
 int _stat(const char *path, struct stat *stat)
 {
-    struct file_info info;
-    int error = system_call(SYS_FILE_INFO, (int)path, (int)&info, 0);
-    return convert_info(error, &info, stat);
+    return get_info(AT_FDCWD, path, 0, stat);
 }
 
 int _fstat(int fd, struct stat *stat)
 {
-    struct file_info info;
-    int error = system_call(SYS_OPEN_FILE_INFO, fd, (int)&info, 0);
-    return convert_info(error, &info, stat);
+    return get_info(fd, "", AT_EMPTY_PATH, stat);
 }
 
 int _isatty(int fd)
 {
-    struct stat info;
-    if (_fstat(fd, &info) < 0)
-        return 0;
-    if (!S_ISCHR(info.st_mode)) {
-        errno = ENOTTY;
-        return 0;
-    }
-    return 1;
+    struct window_size size; // only terminals have one
+    return result(system_call(SYS_IOCTL, fd, TIOCGWINSZ, (int)&size)) == 0;
 }
 
 int _unlink(const char *path)
 {
-    return result(system_call(SYS_REMOVE, (int)path, 0, 0));
+    return result(system_call(SYS_UNLINK, (int)path, 0, 0));
 }
 
 int _link(const char *from, const char *to)
@@ -129,9 +161,11 @@ int _link(const char *from, const char *to)
 // malloc() calls this to get more memory. It returns where the new part starts.
 void *_sbrk(ptrdiff_t change)
 {
-    int end = system_call(SYS_SET_HEAP_END, 0, 0, 0);
-    if (change != 0 && result(system_call(SYS_SET_HEAP_END, end + change, 0, 0)) < 0)
+    int end = system_call(SYS_BRK, 0, 0, 0);
+    if (change != 0 && system_call(SYS_BRK, end + change, 0, 0) != end + change) {
+        errno = ENOMEM;
         return (void *)-1;
+    }
     return (void *)end;
 }
 
@@ -142,12 +176,12 @@ int _fork(void)
 
 int _execve(const char *path, char *const argv[], char *const environment[])
 {
-    return result(system_call(SYS_EXECUTE, (int)path, (int)argv, (int)environment));
+    return result(system_call(SYS_EXECVE, (int)path, (int)argv, (int)environment));
 }
 
 int _wait(int *status)
 {
-    return result(system_call(SYS_WAIT, -1, (int)status, 0));
+    return result(system_call(SYS_WAIT4, -1, (int)status, 0));
 }
 
 int _kill(int pid, int signal)
@@ -182,7 +216,7 @@ clock_t _times(struct tms *times)
 
 pid_t waitpid(pid_t pid, int *status, int options)
 {
-    return result(system_call(SYS_WAIT, pid, (int)status, options & WNOHANG));
+    return result(system_call(SYS_WAIT4, pid, (int)status, options));
 }
 
 // Like execve(), but looks for the program in the directories in PATH.
@@ -225,18 +259,12 @@ int pipe(int fds[2])
 
 int mkdir(const char *path, mode_t mode)
 {
-    (void)mode;
-    return result(system_call(SYS_MAKE_DIRECTORY, (int)path, 0, 0));
+    return result(system_call(SYS_MKDIR, (int)path, mode, 0));
 }
 
 int rmdir(const char *path)
 {
-    struct stat info;
-    if (stat(path, &info) < 0)
-        return -1;
-    if (!S_ISDIR(info.st_mode))
-        return result(-ENOTDIR);
-    return _unlink(path);
+    return result(system_call(SYS_RMDIR, (int)path, 0, 0));
 }
 
 int rename(const char *from, const char *to)
@@ -262,10 +290,10 @@ _sig_func_ptr signal(int signal, _sig_func_ptr action)
         errno = EINVAL;
         return SIG_ERR;
     }
-    int before = result(system_call(SYS_IGNORE_SIGNAL, signal, action == SIG_IGN, 0));
-    if (before < 0)
+    struct signal_action new = { .handler = (uint32_t)action }, old;
+    if (result(system_call(SYS_RT_SIGACTION, signal, (int)&new, (int)&old)) < 0)
         return SIG_ERR;
-    return before ? SIG_IGN : SIG_DFL;
+    return (_sig_func_ptr)old.handler;
 }
 
 int raise(int signal)
@@ -275,13 +303,13 @@ int raise(int signal)
 
 int setpgid(pid_t pid, pid_t group)
 {
-    return result(system_call(SYS_SET_GROUP, pid, group, 0));
+    return result(system_call(SYS_SETPGID, pid, group, 0));
 }
 
 int tcsetpgrp(int fd, pid_t group)
 {
-    (void)fd; // there is only one terminal
-    return result(system_call(SYS_SET_FOREGROUND, group, 0, 0));
+    int number = group;
+    return result(system_call(SYS_IOCTL, fd, TIOCSPGRP, (int)&number));
 }
 
 pid_t getppid(void)
@@ -291,21 +319,18 @@ pid_t getppid(void)
 
 int usleep(useconds_t microseconds)
 {
-    return result(system_call(SYS_SLEEP, (microseconds + 999) / 1000, 0, 0));
+    struct time32 time = { microseconds / 1000000, microseconds % 1000000 * 1000 };
+    return result(system_call(SYS_NANOSLEEP, (int)&time, 0, 0));
 }
 
 unsigned sleep(unsigned seconds)
 {
-    system_call(SYS_SLEEP, seconds * 1000, 0, 0);
+    struct time32 time = { seconds, 0 };
+    system_call(SYS_NANOSLEEP, (int)&time, 0, 0);
     return 0;
 }
 
 // What only this system has. See user.h.
-
-int read_directory(int fd, struct directory_entry *entry)
-{
-    return result(system_call(SYS_READ_DIRECTORY, fd, (int)entry, 0));
-}
 
 int get_process_info(unsigned slot, struct process_info *info)
 {
@@ -319,14 +344,9 @@ int free_pages(void)
 
 uint64_t uptime_us(void)
 {
-    uint64_t time;
-    system_call(SYS_UPTIME, (int)&time, 0, 0);
-    return time;
-}
-
-int raw_system_call(int number, int a, int b, int c)
-{
-    return system_call(number, a, b, c);
+    struct time64 time;
+    system_call(SYS_CLOCK_GETTIME64, CLOCK_MONOTONIC, (int)&time, 0);
+    return time.seconds * 1000000 + time.nanoseconds / 1000;
 }
 
 void crash_kernel(int how)

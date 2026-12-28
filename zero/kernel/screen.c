@@ -117,6 +117,12 @@ bool screen_init(struct screen_info *info)
     return true;
 }
 
+void screen_get_size(unsigned *columns_result, unsigned *rows_result)
+{
+    *columns_result = columns;
+    *rows_result = rows;
+}
+
 void screen_putc(char c)
 {
     if (rows == 0) // no display

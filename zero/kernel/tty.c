@@ -51,6 +51,11 @@ void tty_set_foreground(int group)
     foreground = group;
 }
 
+int tty_get_foreground(void)
+{
+    return foreground;
+}
+
 // Returns the next key, or a negative error number.
 static int get_key(void)
 {

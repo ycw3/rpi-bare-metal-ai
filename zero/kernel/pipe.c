@@ -10,15 +10,18 @@
 #include "process.h"
 #include "signals.h"
 
-// Each pipe takes up one page. The data wraps around from the end of the array to its
-// start.
+// Each pipe takes up two pages: one for this, and one for the data. The data wraps around
+// from the end of the page to its start.
 struct pipe {
     bool has_reader, has_writer;
     uint32_t start; // where the oldest byte is
     uint32_t count; // how many bytes are waiting to be read
-    uint8_t data[];
+    uint8_t *data;
 };
-#define PIPE_SIZE (PAGE_SIZE - sizeof(struct pipe))
+
+// Programs know this number as PIPE_BUF. When several processes write to the same pipe, a
+// write of up to this size is never mixed with another one.
+#define PIPE_SIZE PAGE_SIZE
 
 static int pipe_read(struct file *file, void *buffer, size_t size)
 {
@@ -26,6 +29,8 @@ static int pipe_read(struct file *file, void *buffer, size_t size)
     while (pipe->count == 0) {
         if (!pipe->has_writer)
             return 0; // nothing more will come: end of file
+        if (file->flags & O_NONBLOCK)
+            return -EAGAIN;
         if (!process_wait(pipe))
             return -EINTR;
     }
@@ -50,9 +55,11 @@ static int pipe_write(struct file *file, const void *buffer, size_t size)
             process_signal(current->pid, SIGPIPE);
             return -EPIPE;
         }
-        if (pipe->count == PIPE_SIZE) {
+        if (PIPE_SIZE - pipe->count < (size <= PIPE_SIZE ? size : 1)) {
+            if (file->flags & O_NONBLOCK)
+                return done ? (int)done : -EAGAIN;
             if (!process_wait(pipe))
-                return -EINTR;
+                return done ? (int)done : -EINTR;
             continue; // the reader may be gone now
         }
         while (done < size && pipe->count < PIPE_SIZE) {
@@ -72,6 +79,13 @@ static int pipe_info(struct file *file, struct file_info *info)
     return 0;
 }
 
+static void pipe_free(struct pipe *pipe)
+{
+    if (pipe->data)
+        page_free(pipe->data);
+    page_free(pipe);
+}
+
 static void pipe_close(struct file *file)
 {
     struct pipe *pipe = file->data;
@@ -83,7 +97,7 @@ static void pipe_close(struct file *file)
     if (pipe->has_reader || pipe->has_writer)
         process_wake(pipe); // the other end may be waiting for something from us
     else
-        page_free(pipe);
+        pipe_free(pipe);
 }
 
 static const struct file_operations pipe_operations = {
@@ -93,15 +107,20 @@ static const struct file_operations pipe_operations = {
     .close = pipe_close,
 };
 
-int pipe_create(struct file **reader, struct file **writer)
+int pipe_create(struct file **reader, struct file **writer, int flags)
 {
     struct pipe *pipe = page_alloc();
     if (!pipe)
         return -ENOMEM;
-    *reader = file_new(&pipe_operations, O_RDONLY, pipe);
-    *writer = *reader ? file_new(&pipe_operations, O_WRONLY, pipe) : NULL;
+    pipe->data = page_alloc();
+    if (!pipe->data) {
+        pipe_free(pipe);
+        return -ENOMEM;
+    }
+    *reader = file_new(&pipe_operations, O_RDONLY | flags, pipe);
+    *writer = *reader ? file_new(&pipe_operations, O_WRONLY | flags, pipe) : NULL;
     if (!*writer) {
-        page_free(pipe);
+        pipe_free(pipe);
         if (*reader)
             (*reader)->users = 0;
         return -ENFILE;

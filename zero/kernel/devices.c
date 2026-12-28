@@ -45,7 +45,8 @@ static const struct device {
     const char *name;
     struct file_operations operations;
 } devices[] = {
-    { "console", { .read = console_read, .write = console_write, .info = device_info } },
+    { "console", { .read = console_read, .write = console_write, .info = device_info,
+                   .is_terminal = true } },
     { "null", { .read = null_read, .write = null_write, .info = device_info } },
 };
 #define DEVICE_COUNT (sizeof devices / sizeof devices[0])
@@ -67,8 +68,15 @@ static int directory_read(struct file *file, struct directory_entry *entry)
     return 1;
 }
 
+static int directory_seek(struct file *file, uint32_t position)
+{
+    file->position = position;
+    return 0;
+}
+
 static const struct file_operations directory_operations = {
     .info = directory_info,
+    .seek = directory_seek,
     .read_directory = directory_read,
 };
 

@@ -65,6 +65,7 @@ static void switch_to_next(void)
     struct process *previous = current;
     current = next;
     mmu_use(next->page_table);
+    cpu_set_thread_pointer(next->thread_pointer);
     cpu_switch_stack(&previous->kernel_sp, next->kernel_sp);
     // By the time we get here, some other process has switched back to this one.
 }
@@ -92,6 +93,9 @@ void process_before_resuming(void)
 // The page will be the last one of the program's stack.
 #define ARGUMENTS_ADDRESS (USER_END - PAGE_SIZE)
 
+// How much of the page to keep free for what arguments_finish() adds.
+#define ARGUMENTS_RESERVED (sizeof ((struct arguments *)0)->addresses + 128)
+
 bool arguments_init(struct arguments *arguments)
 {
     arguments->page = page_alloc();
@@ -116,9 +120,7 @@ int arguments_end_list(struct arguments *arguments)
 int arguments_add(struct arguments *arguments, const char *string)
 {
     size_t size = kstrlen(string) + 1;
-    // Leave enough room for the list of addresses.
-    if (arguments->count == MAX_ARGUMENTS
-        || size + sizeof arguments->addresses + 8 > arguments->start)
+    if (arguments->count == MAX_ARGUMENTS || size + ARGUMENTS_RESERVED > arguments->start)
         return -E2BIG;
     arguments->start -= size;
     memcpy(arguments->page + arguments->start, string, size);
@@ -126,22 +128,59 @@ int arguments_add(struct arguments *arguments, const char *string)
     return 0;
 }
 
-// Puts the list of addresses below the strings, and sets the registers that the
-// program starts with: argc in r0, argv in r1 and the environment in r2.
-static void arguments_finish(struct arguments *arguments, struct trap_frame *frame)
+// Puts something into the page, below what is already there. Returns the address where the
+// program will see it.
+static uint32_t arguments_push(struct arguments *arguments, const void *data, size_t size)
 {
-    size_t size = arguments->count * sizeof(uint32_t);
-    size_t start = (arguments->start - size) & ~7u; // sp must be a multiple of 8
-    memcpy(arguments->page + start, arguments->addresses, size);
+    arguments->start = (arguments->start - size) & ~3u;
+    memcpy(arguments->page + arguments->start, data, size);
+    return ARGUMENTS_ADDRESS + arguments->start;
+}
 
-    size_t argc = 0;
+// Completes what the program finds on its stack. From sp upwards:
+//
+//   argc
+//   the addresses of the arguments, and a 0
+//   the addresses of the environment's strings, and a 0
+//   the facts, each one a number and a value
+//   what all of those addresses point to
+static void arguments_finish(struct arguments *arguments, const struct elf_program *program,
+                             struct trap_frame *frame)
+{
+    // The C library uses these to make some mistakes in programs harder to exploit. All we
+    // have to start from is the time, so they can be guessed. Don't use them for secrets.
+    uint32_t random[4];
+    uint32_t value = (uint32_t)timer_us() | 1;
+    for (int i = 0; i < 4; i++) {
+        value ^= value << 13;
+        value ^= value >> 17;
+        value ^= value << 5;
+        random[i] = value;
+    }
+
+    // Without the feature, the C library would call functions that Linux provides at the
+    // top of memory. Without the platform, it would use instructions for ARMv7, which this
+    // CPU doesn't have.
+    const uint32_t facts[] = {
+        FACT_HEADERS, program->headers,
+        FACT_HEADER_SIZE, ELF_HEADER_SIZE,
+        FACT_HEADER_COUNT, program->header_count,
+        FACT_PAGE_SIZE, PAGE_SIZE,
+        FACT_FEATURES, FEATURE_THREAD_POINTER,
+        FACT_PLATFORM, arguments_push(arguments, "v6l", 4),
+        FACT_RANDOM, arguments_push(arguments, random, sizeof random),
+        FACT_END, 0,
+    };
+    uint32_t argc = 0;
     while (arguments->addresses[argc])
         argc++;
-    uint32_t argv = ARGUMENTS_ADDRESS + start;
-    frame->r[0] = argc;
-    frame->r[1] = argv;
-    frame->r[2] = argv + (argc + 1) * sizeof(uint32_t);
-    frame->user_sp = argv;
+
+    size_t addresses_size = arguments->count * sizeof(uint32_t);
+    // sp must be a multiple of 8.
+    arguments->start -= (arguments->start - sizeof facts - addresses_size - sizeof argc) % 8;
+    arguments_push(arguments, facts, sizeof facts);
+    arguments_push(arguments, arguments->addresses, addresses_size);
+    frame->user_sp = arguments_push(arguments, &argc, sizeof argc);
 }
 
 // Starting programs
@@ -191,7 +230,7 @@ static int load_program(uint32_t *table, const char *path, struct arguments *arg
     }
 
     memset(frame, 0, sizeof *frame);
-    arguments_finish(arguments, frame);
+    arguments_finish(arguments, &program, frame);
     frame->pc = program.entry;
     frame->cpsr = CPSR_PROGRAM_START;
     *heap = PAGE_ROUND_UP(program.end);
@@ -342,6 +381,13 @@ int process_execute(const char *path, struct arguments *arguments, struct trap_f
     mmu_use(current->page_table);
     mmu_table_clear(old_table);
     current->heap_start = current->heap_end = heap;
+    current->thread_pointer = 0;
+    for (int fd = 0; fd < MAX_FDS; fd++) {
+        if (current->files[fd] && (current->close_on_exec & 1u << fd)) {
+            file_close(current->files[fd]);
+            current->files[fd] = NULL;
+        }
+    }
 
     kstrlcpy(current->name, last_part(path), sizeof current->name);
     *frame = new_frame;

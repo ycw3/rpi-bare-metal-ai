@@ -238,6 +238,7 @@ static const struct file_operations file_operations = {
 
 static const struct file_operations directory_operations = {
     .info = open_info,
+    .seek = seek,
     .read_directory = read_directory,
     .close = close,
 };

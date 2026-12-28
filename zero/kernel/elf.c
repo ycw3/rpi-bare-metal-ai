@@ -40,6 +40,8 @@ struct elf_segment {
     uint32_t alignment;
 };
 
+_Static_assert(sizeof(struct elf_segment) == ELF_HEADER_SIZE, "as in the file");
+
 #define SEGMENT_LOAD    1
 #define SEGMENT_EXECUTE (1u << 0)
 #define SEGMENT_WRITE   (1u << 1)
@@ -49,7 +51,7 @@ static bool header_is_valid(const struct elf_header *header)
     return memcmp(header->magic, "\177ELF", sizeof header->magic) == 0
         && header->is_64_bit == 1 && header->byte_order == 1
         && header->type == 2 && header->machine == 40
-        && header->segment_size == sizeof(struct elf_segment);
+        && header->segment_size == ELF_HEADER_SIZE;
 }
 
 // Files can be damaged or made up, so check everything. The comparisons are written
@@ -58,7 +60,6 @@ static bool segment_is_valid(const struct elf_segment *segment)
 {
     return segment->size_in_file <= segment->size_in_memory
         && segment->address >= USER_START && segment->address < USER_END
-        && segment->address % PAGE_SIZE == 0
         && segment->size_in_memory <= USER_END - segment->address;
 }
 
@@ -78,22 +79,29 @@ static int load_segment(uint32_t *table, struct file *file, const struct elf_seg
     unsigned flags = (segment->flags & SEGMENT_WRITE ? MAP_WRITE : 0)
                    | (segment->flags & SEGMENT_EXECUTE ? MAP_EXECUTE : 0);
 
-    for (uint32_t done = 0; done < segment->size_in_memory; done += PAGE_SIZE) {
-        if (mmu_find(table, segment->address + done, false))
+    uint32_t start = segment->address;
+    uint32_t file_end = start + segment->size_in_file;
+    uint32_t end = start + segment->size_in_memory;
+
+    for (uint32_t at = PAGE_ROUND_DOWN(start); at < end; at += PAGE_SIZE) {
+        if (mmu_find(table, at, false))
             return -ENOEXEC; // overlaps another segment
 
-        void *page = page_alloc();
+        uint8_t *page = page_alloc();
         if (!page)
             return -ENOMEM;
-        if (!mmu_map(table, segment->address + done, page, flags)) {
+        if (!mmu_map(table, at, page, flags)) {
             page_free(page);
             return -ENOMEM;
         }
 
-        if (done < segment->size_in_file) {
-            size_t left = segment->size_in_file - done;
-            int error = read_at(file, segment->offset + done, page,
-                                left < PAGE_SIZE ? left : PAGE_SIZE);
+        // Which part of this page comes from the file. Segments can start and end in the
+        // middle of a page.
+        uint32_t from = at > start ? at : start;
+        uint32_t to = at + PAGE_SIZE < file_end ? at + PAGE_SIZE : file_end;
+        if (from < to) {
+            int error = read_at(file, segment->offset + (from - start), page + (from - at),
+                                to - from);
             if (error)
                 return error;
         }
@@ -113,6 +121,10 @@ int elf_load(uint32_t *table, struct file *file, struct elf_program *program)
 
     program->entry = header.entry;
     program->end = USER_START;
+    program->headers = 0;
+    program->header_count = 0;
+    uint32_t headers_end = header.segments_offset
+                         + header.segment_count * sizeof(struct elf_segment);
     for (unsigned i = 0; i < header.segment_count; i++) {
         struct elf_segment segment;
         error = read_at(file, header.segments_offset + i * sizeof segment, &segment,
@@ -128,6 +140,11 @@ int elf_load(uint32_t *table, struct file *file, struct elf_program *program)
             return error;
         if (program->end < segment.address + segment.size_in_memory)
             program->end = segment.address + segment.size_in_memory;
+        if (segment.offset <= header.segments_offset
+            && headers_end <= segment.offset + segment.size_in_file) {
+            program->headers = segment.address + header.segments_offset - segment.offset;
+            program->header_count = header.segment_count;
+        }
     }
 
     cpu_forget_instructions();

@@ -218,6 +218,30 @@ later.
 more, and it avoids a special protocol for slow devices behind fast hubs, which QEMU
 can't test.
 
+## Stage 10: Linux's interface
+
+**What it adds.** Programs talk to the kernel exactly as they would to Linux: the same
+numbers for the system calls, the same structures, the same errors, and the same things on
+the stack when a program starts. Nothing new is possible yet. The next stage is what this is
+for.
+
+**Read it in this order**
+
+1. `include/syscalls.h` and `include/linux.h`: the interface.
+2. `system_call()` in `kernel/syscall.c`: which function handles which call.
+3. `kernel/file_calls.c`, starting with `for_each_part()` and `sys_getdents64()`.
+4. `kernel/user_memory.c`: using addresses that a program made up.
+5. `arguments_finish()` in `kernel/process.c`: what a program finds when it starts.
+6. `load_segment()` in `kernel/elf.c`: segments that start in the middle of a page.
+
+**The idea to take away.** POSIX says what `open()` does in C. It doesn't say how the C
+library asks the kernel, so every system has its own way. A C library is written for one or
+more of those. Using the interface of a system that already has many programs means that we
+can use its C library too, without changing it.
+
+**Try it.** Compare `include/syscalls.h` with the version before this one. Then look at
+`user/lib/syscalls.c`: newlib isn't written for Linux, so it needs some translation now.
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:
@@ -227,7 +251,6 @@ This is a useful part of POSIX, not all of it. The larger gaps:
 | Signal handlers | Signals can end a process or be ignored, but not call a function |
 | Users and permissions | Everyone may do everything |
 | Threads, `mmap`, `select`, sockets | Programs that need them won't build |
-| `fcntl`, `O_CLOEXEC`, `dup` | Only `dup2` is there |
 | Terminal settings (`termios`) | No full-screen programs, such as editors |
 | A clock | Time starts at 0 when the Pi is turned on |
 | Hard and symbolic links | FAT doesn't have them either |
