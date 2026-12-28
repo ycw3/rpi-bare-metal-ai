@@ -7,12 +7,24 @@
 // it is dealing with.
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "files.h"
+#include "linux.h"
 
-#define PATH_SIZE 256 // including the \0 at the end
+#define PATH_SIZE      256 // including the \0 at the end
+#define FILE_NAME_SIZE 256
+
+struct file_info {
+    uint32_t type; // one of the FILE_ constants in linux.h
+    uint32_t size; // in bytes
+};
+
+struct directory_entry {
+    uint32_t type;
+    char name[FILE_NAME_SIZE];
+};
 
 struct file;
 
@@ -23,11 +35,17 @@ struct file_operations {
     int (*read)(struct file *file, void *buffer, size_t size);
     int (*write)(struct file *file, const void *buffer, size_t size);
     int (*info)(struct file *file, struct file_info *info);
-    // Moves to this position. It may be past the end.
+    // Moves to this position. It may be past the end. In a directory, it is a number of
+    // entries.
     int (*seek)(struct file *file, uint32_t position);
     // Reads the next entry. Returns 1, or 0 if there are no more.
     int (*read_directory)(struct file *file, struct directory_entry *entry);
+    // Cuts off the end of the file, or adds zeros.
+    int (*resize)(struct file *file, uint32_t size);
+    // Makes sure that everything written so far survives turning off the power.
+    int (*sync)(struct file *file);
     void (*close)(struct file *file);
+    bool is_terminal; // someone is typing, and reading what is written
 };
 
 struct file {
@@ -53,8 +71,8 @@ extern const struct filesystem ram_filesystem;
 extern const struct filesystem device_filesystem;
 extern const struct filesystem fat_filesystem;
 
-// Looks for an SD card with a FAT filesystem. Without one, using anything in /sd
-// fails with ENODEV.
+// Looks for an SD card with a FAT filesystem. Without one, /sd is there, but
+// can't be used.
 int fatfs_mount(void);
 
 // Prepares the root directory. Call this before using any files.
@@ -78,7 +96,7 @@ void file_share(struct file *file); // one more descriptor refers to it
 void file_close(struct file *file); // one fewer; really closes it after the last
 int file_read(struct file *file, void *buffer, size_t size);
 int file_write(struct file *file, const void *buffer, size_t size);
-int file_seek(struct file *file, int offset, int from);
+int file_seek(struct file *file, int64_t offset, int from);
 
 // Creates the files and directories in a tar archive.
 void tar_unpack(const char *start, const char *end);

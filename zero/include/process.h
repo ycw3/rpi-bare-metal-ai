@@ -1,19 +1,30 @@
-// Processes: running programs, and switching between them.
+// Processes: running programs, with their memory and files. What the CPU does with them,
+// and when, is in thread.h.
 #pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
+#include "arch/mmu.h"
 #include "arch/trap.h"
 #include "file.h"
 #include "process_info.h"
+#include "signals.h"
+#include "thread.h"
 
 #define MAX_FDS 16
 
+// A program's memory, from USER_START up: its code and variables, the heap, free space,
+// what it got from mmap(), and its stack. The heap grows up and mmap() hands out memory
+// from the top down, so they share the free space. Between mmap() and the stack is a gap,
+// so that a program that uses too much stack is stopped instead of overwriting something.
+#define USER_STACK_SIZE (64 * 1024)
+#define MAPPINGS_END    (USER_END - USER_STACK_SIZE - 0x100000)
+
 struct process {
     int pid;
-    enum process_state state;
+    enum process_state state; // never PROCESS_WAITING, which is only for process_info
     char name[PROCESS_NAME_SIZE];
     struct process *parent;
 
@@ -24,24 +35,25 @@ struct process {
     uint32_t *page_table;
     uintptr_t heap_start, heap_end; // memory for malloc(), right after the program
 
-    // Every process has a second stack, for when the kernel is working for it. This
-    // is where that stack was when the CPU switched to another process.
-    uint32_t *kernel_sp;
+    // The only thread that will be left soon, because it is ending the process or starting
+    // another program. All others have to end. Usually NULL.
+    struct thread *survivor;
 
-    const void *waiting_for; // see process_wait()
-
+    // Signals. Each thread has some more about them.
     bool is_protected;        // signals don't end it
-    int stopped_by;           // the signal that is going to end it, or 0
-    uint32_t ignored_signals; // one bit for each
-    int wait_status;          // once it has ended: why, in the format of waitpid()
+    uint64_t pending_signals; // have arrived, but no thread has dealt with them yet
+    struct signal_action signal_actions[SIGNAL_COUNT];
+    uint64_t alarm_at, alarm_interval; // when to send SIGALRM, or 0
+
+    int wait_status; // once it has ended: why, in the format of waitpid()
 
     // A file descriptor is an index into this array. NULL means it's not in use.
     struct file *files[MAX_FDS];
+    uint32_t close_on_exec; // one bit for each: close it in process_execute()
     char directory[PATH_SIZE]; // where relative paths start
 };
 
-// The process that is running. Never NULL: when there is nothing to do, this is the
-// idle process.
+// The process that current_thread belongs to. Never NULL.
 extern struct process *current;
 
 // The arguments and environment for a new program, collected in the page that will
@@ -67,14 +79,12 @@ int process_start_first(const char *path);
 // no program and can't be stopped.
 void process_start_kernel(const char *name, void (*function)(void));
 
-// Runs all processes. Whatever called this becomes the idle process.
-_Noreturn void process_run(void);
-
 // Makes a copy of the current process. Returns the copy's pid. The copy itself sees 0
-// as the result of the same system call.
-int process_fork(const struct trap_frame *frame);
+// as the result of the same system call. It continues on the same stack, or on this one
+// if that isn't 0.
+int process_fork(const struct trap_frame *frame, uint32_t stack);
 
-// Replaces the current process's program. The arguments are two lists: argv and the
+// Replaces the current process's program. All other threads end. The arguments are two lists: argv and the
 // environment. They are used up unless there is an error.
 int process_execute(const char *path, struct arguments *arguments, struct trap_frame *frame);
 
@@ -86,48 +96,30 @@ _Noreturn void process_end(int wait_status);
 // or 0 if none has ended yet and dont_wait is set.
 int process_wait_for_child(int pid, int *wait_status, bool dont_wait);
 
-// Sends a signal to a process, or to a group if pid is negative. Signals always end
-// the process, unless it ignores them. Returns how many processes that will end, or a
-// negative error number. May be called from an interrupt.
+// Sends a signal to a process, or to a group if pid is negative. Returns how many
+// processes don't ignore it, or a negative error number. May be called from an interrupt.
 int process_signal(int pid, int signal);
 
+// For both, a pid of 0 means the current process.
 int process_set_group(int pid, int group);
-
-// Moves the end of the current process's heap, to give it more memory or take some
-// back. Returns the new end, or a negative error number. An address of 0 only asks
-// where the end is.
-int process_set_heap_end(uintptr_t end);
+int process_get_group(int pid);
 
 // Fills in what is in this slot of the process table. Returns false after the last.
 bool process_get_info(unsigned slot, struct process_info *info);
 
-// Waiting. An "event" is any address that both sides agree on; it's only used for
-// comparing. Waking up doesn't mean that the event is still true, since another
-// process may have got there first, so always wait in a loop.
-//
-// This returns false if the process has been told to stop. Then clean up and return
-// from the system call; the process ends before it gets back to the program.
-//
-//     while (nothing_to_read) {
-//         if (!process_wait(&buffer))
-//             return -EINTR;
-//     }
-//
-// If the event comes from an interrupt, keep interrupts blocked from before the check
-// until after the loop. Otherwise it could happen just before the wait.
-bool process_wait(const void *event);
-void process_wake(const void *event); // may be called from an interrupt
+// Ends the current thread. The process has to have others.
+_Noreturn void process_end_thread(void);
 
-// Called for each timer tick, from the interrupt.
-void process_tick(void);
+// How many threads a process has.
+int process_count_threads(const struct process *process);
 
-// Called on the way back to a program, with interrupts blocked. Ends the process if
-// it has been told to stop, and lets another one run if this one has had its turn.
-void process_before_resuming(void);
+// Whether the current thread has to end, because another one is ending the process or
+// starting another program. That happens on the way back to the program.
+bool process_has_to_end_thread(void);
 
-// Waits until timer_us() reaches this time.
-int process_sleep_until(uint64_t time_us);
+// Called for each timer tick, from the interrupt. Sends the alarms.
+void processes_tick(void);
 
-// The same for a number of milliseconds. This one also works while the kernel starts,
-// when there is no other process to switch to.
-void process_sleep_ms(uint32_t milliseconds);
+// Called on the way back to a program, with interrupts blocked: everything that can happen
+// to a thread before it continues. For was_interrupted, see signals_handle().
+void process_before_resuming(struct trap_frame *frame, bool was_interrupted);

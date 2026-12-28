@@ -48,6 +48,13 @@ static inline uint32_t cpu_fetch_fault_status(void)
     return status;
 }
 
+// The thread pointer: a register that programs can read, but only the kernel can change.
+// The CPU doesn't use it. See sys_set_tls() in kernel/syscall.c.
+static inline void cpu_set_thread_pointer(uint32_t value)
+{
+    __asm__ volatile("mcr p15, 0, %0, c13, c0, 3" : : "r"(value));
+}
+
 // Interrupts are blocked while the kernel starts. cpu_interrupts_block() also
 // returns whether they were on, so that code which needs them off for a moment can
 // put things back as they were:

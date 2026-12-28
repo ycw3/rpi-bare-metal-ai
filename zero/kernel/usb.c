@@ -133,7 +133,7 @@ static enum outcome explore_port(const struct usb_device *hub, unsigned port, in
     if (!(status & (1u << PORT_CONNECTION)))
         return NOT_FOUND;
 
-    process_sleep_ms(100); // let the contacts settle
+    thread_sleep_ms(100); // let the contacts settle
     usb_control(hub, TO_HUB_PORT, CLEAR_FEATURE, PORT_CONNECTION_CHANGE, port, NULL, 0);
     result = usb_control(hub, TO_HUB_PORT, SET_FEATURE, PORT_RESET, port, NULL, 0);
     if (result < 0) {
@@ -141,13 +141,13 @@ static enum outcome explore_port(const struct usb_device *hub, unsigned port, in
         return FAILED;
     }
     for (int i = 0; i < 20; i++) {
-        process_sleep_ms(20);
+        thread_sleep_ms(20);
         result = usb_control(hub, FROM_HUB_PORT, GET_STATUS, 0, port, &status, 4);
         if (result >= 0 && (status >> 16 & (1u << PORT_RESET)))
             break;
     }
     usb_control(hub, TO_HUB_PORT, CLEAR_FEATURE, PORT_RESET_CHANGE, port, NULL, 0);
-    process_sleep_ms(30);
+    thread_sleep_ms(30);
 
     struct usb_device device = {
         .speed = status & PORT_IS_LOW_SPEED    ? USB_LOW_SPEED
@@ -177,7 +177,7 @@ static enum outcome explore_hub(const struct usb_device *hub, int depth)
 
     for (unsigned port = 1; port <= ports; port++)
         usb_control(hub, TO_HUB_PORT, SET_FEATURE, PORT_POWER, port, NULL, 0);
-    process_sleep_ms(power_delay + 100);
+    thread_sleep_ms(power_delay + 100);
 
     enum outcome all = NOT_FOUND;
     for (unsigned port = 1; port <= ports; port++) {
@@ -254,7 +254,7 @@ static enum outcome find_keyboard(const struct usb_device *new_device, int depth
         report_failure("giving a device an address", result);
         return FAILED;
     }
-    process_sleep_ms(20);
+    thread_sleep_ms(20);
     device.address = address;
 
     result = usb_control(&device, FROM_DEVICE, GET_DESCRIPTOR, DESCRIPTOR_DEVICE << 8, 0,
@@ -320,7 +320,7 @@ void usb_init(void)
     }
 
     for (int i = 0; i < 50 && !usb_port_is_connected(); i++)
-        process_sleep_ms(10);
+        thread_sleep_ms(10);
     if (usb_port_is_connected())
         explore();
     else
@@ -341,7 +341,7 @@ static void watch(void)
     int look_again_in = LOOK_AGAIN_MS;
 
     for (;;) {
-        process_sleep_ms(CHECK_MS);
+        thread_sleep_ms(CHECK_MS);
         bool plugged_in = usb_port_is_connected();
 
         if (plugged_in && keyboard_is_connected()) {

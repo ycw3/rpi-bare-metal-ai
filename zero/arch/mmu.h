@@ -36,9 +36,11 @@ void mmu_init(uintptr_t ram_end);
 #define TABLE_ENTRIES 4096
 #define TABLE_ALIGNED __attribute__((aligned(TABLE_ENTRIES * sizeof(uint32_t))))
 
-// What the program may do with a page. It can always read it.
-#define MAP_WRITE   1u
-#define MAP_EXECUTE 2u
+// What the program may do with a page. These have the same values as in mprotect(). On
+// this CPU, whatever can be written or executed can also be read.
+#define MAP_READ    1u
+#define MAP_WRITE   2u
+#define MAP_EXECUTE 4u
 
 // Fills in the kernel's part and leaves the program's part empty.
 void mmu_table_init(uint32_t *table);
@@ -47,11 +49,18 @@ void mmu_table_init(uint32_t *table);
 // false if there is no memory left.
 bool mmu_map(uint32_t *table, uintptr_t address, void *page, unsigned flags);
 
-// Removes the page at this address and frees it. There has to be one.
-void mmu_unmap(uint32_t *table, uintptr_t address);
+// Removes and frees all pages from start to end. There may be gaps.
+void mmu_unmap(uint32_t *table, uintptr_t start, uintptr_t end);
 
-// Returns where the kernel can find the page that the program sees at this address,
-// or NULL if there is none, or if for_writing is set and the program can't write it.
+// Changes what the program may do with a page. Returns false if there is none.
+bool mmu_protect(uint32_t *table, uintptr_t address, unsigned flags);
+
+// Returns where the kernel can find the page that the program sees at this address, or
+// NULL if there is none. The program may not be allowed to use it.
+void *mmu_page(const uint32_t *table, uintptr_t address);
+
+// The same, but NULL if the program can't read it, or can't write it if for_writing is
+// set. The address can be anything.
 void *mmu_find(const uint32_t *table, uintptr_t address, bool for_writing);
 
 // Copies all of the program's memory, with its permissions, into an empty table.

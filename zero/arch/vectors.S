@@ -47,6 +47,10 @@ trap_common:
 
 .global trap_return
 trap_return:
+    // If the interrupted code was in the middle of changing a variable with ldrex and
+    // strex, something else has run since. This makes its strex fail, so it tries again.
+    clrex
+
     // The same steps in reverse.
     cpsid   if
     ldmia   sp, {sp, lr}^

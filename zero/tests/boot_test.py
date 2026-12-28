@@ -275,7 +275,7 @@ SHELL = [
     ("count 1000 | echo done", "done\n"),
     ("echo b > /tmp/b; echo c >> /tmp/b; echo a >> /tmp/b; sort < /tmp/b", "a\nb\nc\n"),
     ("sort < /tmp/b | head 1", "a\n"),
-    ("ls /bin | grep cat", "cat\n"),
+    ("ls /bin | grep cat", "cat\ncatch\n"),
     ("mkdir /tmp/d; cp /tmp/b /tmp/d/e; mv /tmp/d/e /tmp/f; cat /tmp/f", "b\nc\na\n"),
     ("rm /tmp/b /tmp/f /tmp/d /nosuch", "/nosuch: No such file or directory\n"),
 ]
@@ -291,6 +291,27 @@ CRASHES = {
 def run_command(machine, command, expected):
     machine.type(command + "\r")
     machine.wait_for(f"{command}\n{expected}{PROMPT}".replace("\n", "\r\n"))
+
+
+def run_checks(machine, command):
+    """Runs one of the programs that check many things and then report the result."""
+    machine.type(command + "\r")
+    result = machine.wait_for(re.compile(r"(PASS|FAIL): (\d+) checks, (\d+) failed\r\n"))
+    if result[1] != b"PASS":
+        sys.exit(f"FAIL: {command}:\n{machine.output.decode()}")
+    machine.wait_for(PROMPT)
+    machine.passed(f"{command}, {result[2].decode()} checks")
+
+
+def test_signals(machine, font):
+    machine.wait_for(PROMPT)
+    run_checks(machine, "signaltest")
+
+
+def test_threads(machine, font):
+    machine.wait_for(PROMPT)
+    run_checks(machine, "threadtest")
+    run_checks(machine, "threadtest")  # nothing is left over from the first time
 
 
 def test_shell(machine, font):
@@ -324,13 +345,8 @@ def test_big_files(build, machine, font):
     machine.passed("big files")
 
     for directory in ("/tmp", "/sd"):
-        machine.type(f"posixtest {directory}\r")
-        result = machine.wait_for(re.compile(r"(PASS|FAIL): (\d+) checks, (\d+) failed\r\n"))
-        if result[1] != b"PASS":
-            sys.exit(f"FAIL: posixtest {directory}:\n{machine.output.decode()}")
-        machine.wait_for(PROMPT)
+        run_checks(machine, f"posixtest {directory}")
         run_command(machine, f"ls {directory}", "")
-        machine.passed(f"posixtest in {directory}, {result[2].decode()} checks")
 
 
 def test_control_keys(machine, font):
@@ -346,6 +362,28 @@ def test_control_keys(machine, font):
     machine.type("half a comm\x03")
     machine.wait_for("half a comm^C\r\n" + PROMPT)
     machine.passed("Ctrl-C")
+
+    # Programs can catch it, and a half-finished line doesn't survive it.
+    machine.type("catch\r")
+    machine.wait_for("Press Ctrl-C three times.\r\n")
+    for count in range(1, 4):
+        machine.type("\x03")
+        machine.wait_for(f"Caught it! ({count})\r\n")
+    machine.wait_for(PROMPT)
+    machine.type("cat\rabc")
+    machine.wait_for("cat\r\nabc")
+    machine.type("\x03")
+    machine.wait_for("^C\r\n" + PROMPT)
+    run_command(machine, "echo def", "def\n")
+    # Other signals don't disturb the user.
+    machine.type("signaltest read\r")
+    machine.wait_for("signaltest read\r\n")
+    for part in ("one ", "two ", "thrre\x7f\x7fee\r"):
+        machine.type(part)
+        time.sleep(0.1)
+    machine.wait_for("\r\none two three\r\n")
+    run_command(machine, "echo $?", "0\n")
+    machine.passed("signals that a program catches")
 
     machine.type("echo Bob\x7f\x7fen\r")
     machine.wait_for("\r\nBen\r\n")
@@ -376,7 +414,7 @@ def test_processes(machine, font):
     pid = machine.wait_for(re.compile(r"\[(\d+)\]\r\n"))[1].decode()
     time.sleep(0.3)  # until then, it may still be a copy of the shell
     machine.type("ps\r")
-    machine.wait_for(re.compile(rf" {pid} +\d+ +{pid} (waiting|running) +sleep\r\n"))
+    machine.wait_for(re.compile(rf" {pid} +\d+ +{pid} +1 (waiting|running) +sleep\r\n"))
     # That can be the next prompt or the one after it.
     machine.type(f"kill {pid}\r")
     if not machine.wait_for(re.compile(rf"kill {pid}\r\n(.*finished\r\n)?/\$ "))[1]:
@@ -521,14 +559,14 @@ def test_plugging(machine, font):
     machine.command("device_add", driver="usb-kbd", id="fourth", port="1.2", usb_version=1)
     machine.wait_for("[kernel] usb     keyboard connected")
     machine.press("ps\r")
-    machine.wait_for(re.compile(r" 2 +0 +2 \w+ +usb\r\n"))
+    machine.wait_for(re.compile(r" 2 +0 +2 +1 \w+ +usb\r\n"))
     machine.wait_for(PROMPT)
     machine.passed("behind a hub")
 
     # The process that watches for changes can't be stopped.
     run_command(machine, "kill 2", "")
     machine.type("ps\r")
-    machine.wait_for(re.compile(r" 2 +0 +2 \w+ +usb\r\n"))
+    machine.wait_for(re.compile(r" 2 +0 +2 +1 \w+ +usb\r\n"))
     machine.passed("kernel processes can't be stopped")
 
 
@@ -546,7 +584,7 @@ USB_SETUPS = {
 KERNEL_CRASHES = {
     "1": "undefined instruction 0xe7f000f0",
     "2": "tried to read address 0x00000000: nothing is mapped there",
-    "3": re.compile(r"tried to write address 0x0000\w{4}: not allowed"),
+    "3": re.compile(r"tried to write address 0x000\w{5}: not allowed"),
 }
 
 
@@ -556,7 +594,7 @@ def test_kernel_crash(number):
         machine.type(f"crash kernel {number}\r")
         machine.wait_for("*** Kernel crash: ")
         machine.wait_for(KERNEL_CRASHES[number])
-        machine.wait_for(re.compile(r"make where ADDR=0x0000\w{4}\r\n"))
+        machine.wait_for(re.compile(r"make where ADDR=0x000\w{5}\r\n"))
         machine.check_screen(font, "crash report")
 
     return test
@@ -594,6 +632,8 @@ def main():
         tests.append(pool.submit(run, test_control_keys, "control keys"))
         tests.append(pool.submit(run, test_processes, "processes"))
         tests.append(pool.submit(run, test_files, "files"))
+        tests.append(pool.submit(run, test_signals, "signals"))
+        tests.append(pool.submit(run, test_threads, "threads"))
         tests.append(pool.submit(run, test_fuzz, "fuzz"))
         tests.append(pool.submit(run, test_plugging, "plugging in"))
         tests += [

@@ -218,16 +218,112 @@ later.
 more, and it avoids a special protocol for slow devices behind fast hubs, which QEMU
 can't test.
 
+## Stage 10: Linux's interface
+
+**What it adds.** Programs talk to the kernel exactly as they would to Linux: the same
+numbers for the system calls, the same structures, the same errors, and the same things on
+the stack when a program starts. Nothing new is possible yet. The next stage is what this is
+for.
+
+**Read it in this order**
+
+1. `include/syscalls.h` and `include/linux.h`: the interface.
+2. `system_call()` in `kernel/syscall.c`: which function handles which call.
+3. `kernel/file_calls.c`, starting with `for_each_part()` and `sys_getdents64()`.
+4. `kernel/user_memory.c`: using addresses that a program made up.
+5. `arguments_finish()` in `kernel/process.c`: what a program finds when it starts.
+6. `load_segment()` in `kernel/elf.c`: segments that start in the middle of a page.
+
+**The idea to take away.** POSIX says what `open()` does in C. It doesn't say how the C
+library asks the kernel, so every system has its own way. A C library is written for one or
+more of those. Using the interface of a system that already has many programs means that we
+can use its C library too, without changing it.
+
+**Try it.** Compare `include/syscalls.h` with the version before this one. Then look at
+`user/lib/syscalls.c`: newlib isn't written for Linux, so it needs some translation now.
+
+## Stage 11: musl
+
+**What it adds.** Programs use musl, a complete C library that many Linux systems are built
+on. It is the original source code, without any changes. For that, programs can now ask for
+memory anywhere, not only at the end of the heap, and there are a dozen more system calls.
+
+**Read it in this order**
+
+1. `user/posixtest.c`, `test_memory()`: what programs can do with memory now.
+2. `kernel/memory_calls.c`: `sys_brk()` for small things, `sys_mmap2()` for large ones.
+3. `program_page_flags()` and `mmu_protect()` in `arch/mmu.c`: memory that nobody may use is
+   useful too, to catch mistakes.
+4. `user/program.ld`: what a C library needs from a program besides code and data.
+5. The rules for `MUSL_LIBRARY` and the programs in the `Makefile`.
+
+**The idea to take away.** In stage 8, twenty functions of our own connected the C library
+to the kernel. They are gone, and nothing took their place, because the kernel now does what
+the library expects. That is what an interface that many systems share is good for.
+
+**Try it.** Unpack `third_party/musl/musl-1.2.6.tar.gz` and follow `puts()` from
+`src/stdio/puts.c` down to the `svc` instruction in `arch/arm/syscall_arch.h`.
+
+## Stage 12: signal handlers
+
+**What it adds.** A program can have one of its functions called when a signal arrives:
+when the user presses Ctrl-C, when a child ends, when some time has passed, or when the
+program itself used an address that it shouldn't have.
+
+**Read it in this order**
+
+1. `user/catch.c`: a program that Ctrl-C doesn't stop.
+2. `signal_send()` in `kernel/signals.c`: usually, nothing happens yet.
+3. `signals_handle()` and `call_handler()`: on the way back to the program, the kernel
+   makes it look as if the program had called the function itself.
+4. `sys_sigreturn()`: the way back from there to what the program was doing.
+5. `trap_handler()` in `kernel/trap.c`: what happens to a system call that was waiting.
+6. `user/signaltest.c`: the finer points.
+
+**The idea to take away.** Nobody can make a program that is running call a function. But
+the kernel holds all of its registers while it isn't running, and can change them. The
+program can do the same: in `test_faults()`, a handler moves the program past an
+instruction that would never work.
+
+**Try it.** Run `catch`, and press Ctrl-C. Then change its `sleep(1)` to a loop that does
+nothing until `count` changes. It still works, because the timer interrupts the loop a
+hundred times a second, and each time is an opportunity to deliver the signal.
+
+## Stage 13: threads
+
+**What it adds.** A program can do several things at the same time, all in the same memory.
+Everything that POSIX has for that works: mutexes, condition variables, semaphores,
+barriers, thread-local variables and cancelling.
+
+**Read it in this order**
+
+1. `struct thread` in `include/thread.h`, then `struct process` in `include/process.h`:
+   what used to be one structure is now two. Everything else follows from that.
+2. `kernel/thread.c`: switching and waiting, which are about threads.
+3. `sys_clone()` in `kernel/syscall.c`: a new thread is a few numbers and a kernel stack.
+4. `kernel/futex.c`: all that the kernel does for locks.
+5. `end_other_threads()` in `kernel/process.c`: ending a process is harder now.
+6. `read_and_wait()` in `kernel/file_calls.c`: what can go wrong when another thread runs
+   in the middle of a system call.
+
+**The idea to take away.** A process is a place, with memory and files. A thread is
+something that happens there. Taking a lock usually doesn't involve the kernel at all: it
+only gets involved when somebody has to wait.
+
+**Try it.** `ps` shows how many threads each process has. Take away the mutex in
+`add_carefully()` in `user/threadtest.c`, and see how many additions get lost.
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:
 
 | Missing | What it means |
 |---|---|
-| Signal handlers | Signals can end a process or be ignored, but not call a function |
+| Stopping and continuing processes | Ctrl-Z, `fg` and `bg` |
 | Users and permissions | Everyone may do everything |
-| Threads, `mmap`, `select`, sockets | Programs that need them won't build |
-| `fcntl`, `O_CLOEXEC`, `dup` | Only `dup2` is there |
+| `poll`, `select`, sockets | Programs that use them build, but these calls fail |
+| Memory shared between processes | `mmap` only gives a process memory of its own |
+| File times and inode numbers | `stat` reports 0 for them |
 | Terminal settings (`termios`) | No full-screen programs, such as editors |
 | A clock | Time starts at 0 when the Pi is turned on |
 | Hard and symbolic links | FAT doesn't have them either |

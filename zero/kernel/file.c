@@ -125,11 +125,13 @@ int file_write(struct file *file, const void *buffer, size_t size)
     return file->operations->write(file, buffer, size);
 }
 
-int file_seek(struct file *file, int offset, int from)
+int file_seek(struct file *file, int64_t offset, int from)
 {
     if (!file->operations->seek)
         return -ESPIPE;
 
+    if (offset > INT32_MAX || offset < -INT32_MAX)
+        return -EINVAL;
     int64_t position = offset;
     if (from == SEEK_CUR) {
         position += file->position;

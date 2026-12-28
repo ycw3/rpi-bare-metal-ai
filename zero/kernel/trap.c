@@ -5,16 +5,24 @@
 #include "kprintf.h"
 #include "panic.h"
 #include "process.h"
-#include "signals.h"
 #include "syscall.h"
 
-// The fault status register's explanation, in words.
+// The fault status register says what went wrong.
+#define FAULT_NOT_ALIGNED 0x01
+#define FAULT_NO_SECTION  0x05
+#define FAULT_NO_PAGE     0x07
+
+static unsigned fault_kind(uint32_t status)
+{
+    return (status & 0xF) | (status >> 6 & 0x10); // bit 4 is kept in bit 10
+}
+
 static const char *fault_reason(uint32_t status)
 {
-    switch ((status & 0xF) | (status >> 6 & 0x10)) { // bit 4 is kept in bit 10
-    case 0x01: return "address not aligned";
-    case 0x05:
-    case 0x07: return "nothing is mapped there";
+    switch (fault_kind(status)) {
+    case FAULT_NOT_ALIGNED: return "address not aligned";
+    case FAULT_NO_SECTION:
+    case FAULT_NO_PAGE: return "nothing is mapped there";
     case 0x0D:
     case 0x0F: return "not allowed";
     case 0x08: return "the hardware reported an error";
@@ -65,9 +73,36 @@ static void report_kernel_crash(const struct trap_frame *frame, unsigned kind)
     halt();
 }
 
+// Lets the program deal with its mistake, if it wants to. Otherwise it is stopped, and
+// everything else carries on.
+static void handle_program_fault(struct trap_frame *frame, unsigned kind)
+{
+    int signal = SIGSEGV, reason = SEGV_ACCERR;
+    uintptr_t address = kind == TRAP_DATA_ABORT ? cpu_data_fault_address() : frame->pc;
+    uint32_t status = kind == TRAP_DATA_ABORT ? cpu_data_fault_status()
+                                              : cpu_fetch_fault_status();
+    if (kind == TRAP_UNDEFINED) {
+        signal = SIGILL;
+        reason = ILL_ILLOPC;
+    } else if (fault_kind(status) == FAULT_NOT_ALIGNED) {
+        signal = SIGBUS;
+        reason = BUS_ADRALN;
+    } else if (fault_kind(status) == FAULT_NO_SECTION || fault_kind(status) == FAULT_NO_PAGE) {
+        reason = SEGV_MAPERR;
+    }
+    if (signal_fault(frame, signal, reason, address))
+        return;
+
+    kprintf("\n%s[%d] was stopped: ", current->name, current->pid);
+    print_cause(frame, kind);
+    kprintf(" (at 0x%08lx)\n", (unsigned long)frame->pc);
+    process_end(signal);
+}
+
 void trap_handler(struct trap_frame *frame, unsigned kind)
 {
     bool from_program = (frame->cpsr & MODE_MASK) == MODE_USER;
+    bool was_interrupted = false;
 
     if (kind == TRAP_INTERRUPT) {
         interrupts_dispatch();
@@ -75,18 +110,16 @@ void trap_handler(struct trap_frame *frame, unsigned kind)
         report_kernel_crash(frame, kind);
     } else if (kind == TRAP_SYSTEM_CALL) {
         cpu_interrupts_allow();
-        frame->r[0] = system_call(frame);
+        was_interrupted = !system_call(frame);
         cpu_interrupts_block();
+        if (was_interrupted) // go back to the svc instruction, to make the call again
+            frame->pc -= frame->cpsr & CPSR_THUMB ? 2 : 4;
     } else {
-        // Only this program is broken, so stop it and carry on.
-        kprintf("\n%s[%d] was stopped: ", current->name, current->pid);
-        print_cause(frame, kind);
-        kprintf(" (at 0x%08lx)\n", (unsigned long)frame->pc);
-        process_end(kind == TRAP_UNDEFINED ? SIGILL : SIGSEGV);
+        handle_program_fault(frame, kind);
     }
 
-    // The kernel itself is never interrupted by another process. Switching happens
-    // here, on the way back to a program, or when a process has to wait.
+    // The kernel itself is never interrupted by another thread. Switching happens
+    // here, on the way back to a program, or when a thread has to wait.
     if (from_program)
-        process_before_resuming();
+        process_before_resuming(frame, was_interrupted);
 }

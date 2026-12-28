@@ -4,35 +4,26 @@
 // "posixtest /tmp" uses that directory for files. It should be empty.
 
 #include <dirent.h>
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/uio.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
-static int checks, failures;
+#include "check.h"
 
-#define CHECK(condition)                                                   \
-    do {                                                                   \
-        checks++;                                                          \
-        if (!(condition)) {                                                \
-            failures++;                                                    \
-            printf("FAIL: line %d: %s (errno: %s)\n", __LINE__, #condition, \
-                   strerror(errno));                                       \
-        }                                                                  \
-    } while (0)
-
-// Checks that something fails with this error.
-#define CHECK_ERROR(expression, error)                                     \
-    do {                                                                   \
-        errno = 0;                                                         \
-        CHECK((expression) == -1 && errno == (error));                     \
-    } while (0)
+extern char **environ; // POSIX leaves it to programs to declare this one
 
 static int file_contains(const char *path, const char *expected, int length)
 {
@@ -103,6 +94,64 @@ static void test_files(void)
     CHECK_ERROR(unlink("a"), ENOENT);
 }
 
+static void test_more_files(void)
+{
+    char text[16];
+    struct stat info;
+
+    // Reading and writing at a position doesn't change the current one.
+    int fd = open("a", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    CHECK(write(fd, "0123456789", 10) == 10 && lseek(fd, 2, SEEK_SET) == 2);
+    CHECK(pwrite(fd, "xy", 2, 5) == 2 && pread(fd, text, 4, 4) == 4);
+    CHECK(memcmp(text, "4xy7", 4) == 0 && lseek(fd, 0, SEEK_CUR) == 2);
+    CHECK_ERROR(pread(fd, text, 1, -1), EINVAL);
+
+    // Several buffers at once.
+    struct iovec parts[] = { { "ab", 2 }, { NULL, 0 }, { "cde", 3 } };
+    CHECK(writev(fd, parts, 3) == 5 && pread(fd, text, 10, 0) == 10);
+    CHECK(memcmp(text, "01abcde789", 10) == 0);
+    char first[3], second[16];
+    struct iovec places[] = { { first, 3 }, { second, 16 } };
+    CHECK(lseek(fd, 0, SEEK_SET) == 0 && readv(fd, places, 2) == 10);
+    CHECK(memcmp(first, "01a", 3) == 0 && memcmp(second, "bcde789", 7) == 0);
+    CHECK_ERROR(readv(fd, (struct iovec *)0x8000, 1), EFAULT);
+
+    // What was cut off doesn't come back when the file gets longer again.
+    CHECK(ftruncate(fd, 4) == 0 && ftruncate(fd, 6) == 0 && fsync(fd) == 0);
+    CHECK(fstat(fd, &info) == 0 && info.st_size == 6);
+    close(fd);
+    CHECK(file_contains("a", "01ab\0\0", 6));
+    fd = open("a", O_RDONLY);
+    CHECK_ERROR(ftruncate(fd, 0), EINVAL);
+
+    CHECK(access("a", R_OK) == 0);
+    CHECK_ERROR(access("b", F_OK), ENOENT);
+    CHECK_ERROR(readlink("a", text, sizeof text), EINVAL);
+    CHECK_ERROR(open("a", O_RDONLY | O_DIRECTORY), ENOTDIR);
+    CHECK(!isatty(fd) && errno == ENOTTY);
+
+    // More descriptors for the same file.
+    int other = dup(fd);
+    CHECK(other == fd + 1 && fcntl(fd, F_DUPFD, 10) == 10 && close(10) == 0);
+    CHECK(fcntl(other, F_GETFD) == 0 && fcntl(other, F_SETFD, FD_CLOEXEC) == 0);
+    CHECK(fcntl(other, F_GETFD) == FD_CLOEXEC && fcntl(fd, F_GETFD) == 0);
+    CHECK((fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
+    CHECK_ERROR(fcntl(fd, F_DUPFD, 1000), EINVAL);
+    close(other);
+    close(fd);
+    CHECK_ERROR(dup(fd), EBADF);
+
+    // F_SETFL changes how an open file behaves.
+    fd = open("a", O_WRONLY | O_TRUNC);
+    write(fd, "abc", 3);
+    lseek(fd, 0, SEEK_SET);
+    CHECK(fcntl(fd, F_SETFL, O_APPEND) == 0 && write(fd, "d", 1) == 1);
+    CHECK(fcntl(fd, F_GETFL) == (O_WRONLY | O_APPEND));
+    close(fd);
+    CHECK(file_contains("a", "abcd", 4));
+    unlink("a");
+}
+
 static void test_directories(void)
 {
     struct stat info;
@@ -131,7 +180,11 @@ static void test_directories(void)
         files += entry->d_type == DT_REG && entry->d_name[0] == 'f';
         directories += entry->d_type == DT_DIR && strcmp(entry->d_name, "sub") == 0;
     }
-    CHECK(files == 2 && directories == 1 && closedir(directory) == 0);
+    CHECK(files == 2 && directories == 1);
+    rewinddir(directory);
+    struct dirent *entry = readdir(directory);
+    CHECK(entry && entry->d_name[0] == 'f');
+    CHECK(closedir(directory) == 0);
     errno = 0;
     CHECK(opendir("no") == NULL && errno == ENOENT);
     CHECK_ERROR(chdir("f1"), ENOTDIR);
@@ -148,21 +201,15 @@ static void test_directories(void)
     CHECK_ERROR(rename("sub", "sub/inside"), EINVAL);
     CHECK(stat("sub/f3", &info) == 0 && info.st_size == 3);
 
+    char *resolved = realpath("sub/../sub/f3", NULL);
+    CHECK(resolved && strcmp(resolved + strlen(here), "/d/sub/f3") == 0);
+    free(resolved);
+
+    CHECK_ERROR(unlink("sub"), EISDIR);
     CHECK_ERROR(rmdir("sub"), ENOTEMPTY);
     CHECK_ERROR(rmdir("sub/f3"), ENOTDIR);
     CHECK(unlink("sub/f3") == 0 && rmdir("sub") == 0);
     CHECK(chdir("..") == 0 && rmdir("d") == 0);
-}
-
-static int run(int (*function)(void)) // in a child; returns its status
-{
-    fflush(stdout);
-    pid_t pid = fork();
-    if (pid == 0)
-        _exit(function());
-    int status = -1;
-    CHECK(waitpid(pid, &status, 0) == pid);
-    return status;
 }
 
 static int variable = 1;
@@ -189,6 +236,19 @@ static int child_runs_echo(void)
     return 99;
 }
 
+// cat reads from a pipe until everyone has closed the other end. It has a copy of that end
+// itself, unless exec closes it.
+static int child_closes_on_exec(void)
+{
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) < 0 || dup2(fds[0], 0) != 0)
+        return 98;
+    char *argv[] = { "cat", NULL };
+    char *environment[] = { NULL };
+    execve("/bin/cat", argv, environment);
+    return 99;
+}
+
 static int child_reads_environment(void)
 {
     char *argv[] = { "sh", "-c", "ls /welcome.txt > /dev/null", NULL };
@@ -210,6 +270,11 @@ static int child_ignores_signal(void)
     return signal(SIGTERM, SIG_DFL) == SIG_IGN ? 5 : 6;
 }
 
+static int child_aborts(void)
+{
+    abort();
+}
+
 static void test_processes(void)
 {
     int status = run(child_changes_variable);
@@ -219,13 +284,23 @@ static void test_processes(void)
     status = run(child_runs_echo);
     CHECK(status == 0 && file_contains("out", "from exec\n", 10));
     CHECK(run(child_reads_environment) == 0);
+    CHECK(run(child_closes_on_exec) == 0); // or it waits forever
+    CHECK(run(child_aborts) == SIGABRT);
     status = run(child_kills_itself);
     CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
     status = run(child_ignores_signal);
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 5);
     unlink("out");
 
+    // These run other programs without calling fork themselves.
+    CHECK(system("exit 7") == 7 << 8);
+    char line[32] = "";
+    FILE *pipe = popen("echo from popen", "r");
+    CHECK(pipe && fgets(line, sizeof line, pipe) && strcmp(line, "from popen\n") == 0);
+    CHECK(pipe && pclose(pipe) == 0);
+
     CHECK_ERROR(waitpid(-1, &status, 0), ECHILD);
+    CHECK(getpgid(0) == getpgrp() && getpgrp() > 0);
     CHECK_ERROR(kill(9999, SIGTERM), ESRCH);
     CHECK(kill(getpid(), 0) == 0 && getppid() > 0);
 
@@ -276,6 +351,16 @@ static void test_pipes(void)
     close(fds[0]);
     waitpid(pid, NULL, 0);
 
+    // Without waiting. A small write happens completely or not at all.
+    CHECK(pipe2(fds, O_NONBLOCK) == 0);
+    CHECK_ERROR(read(fds[0], text, 1), EAGAIN);
+    static char page[4096];
+    CHECK(write(fds[1], page, 4000) == 4000);
+    CHECK_ERROR(write(fds[1], page, 100), EAGAIN);
+    CHECK(write(fds[1], page, 96) == 96 && read(fds[0], page, 4096) == 4096);
+    close(fds[0]);
+    close(fds[1]);
+
     // Writing without a reader is an error, or the end of the process.
     pipe(fds);
     close(fds[0]);
@@ -283,6 +368,104 @@ static void test_pipes(void)
     CHECK_ERROR(write(fds[1], "x", 1), EPIPE);
     signal(SIGPIPE, SIG_DFL);
     close(fds[1]);
+}
+
+static int child_uses_protected_memory(void)
+{
+    int page = sysconf(_SC_PAGESIZE);
+    char *memory = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    memory[0] = 'x';
+    mprotect(memory, page, PROT_READ);
+    if (memory[0] != 'x')
+        return 1;
+    memory[0] = 'y';
+    return 2;
+}
+
+static int child_uses_removed_memory(void)
+{
+    int page = sysconf(_SC_PAGESIZE);
+    char *memory = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    memory[0] = 'x';
+    munmap(memory, page);
+    return memory[0];
+}
+
+static void test_memory(void)
+{
+    const int both = PROT_READ | PROT_WRITE, private = MAP_PRIVATE | MAP_ANONYMOUS;
+    int page = sysconf(_SC_PAGESIZE);
+    CHECK(page == 4096 && getauxval(AT_PAGESZ) == 4096);
+
+    char *memory = mmap(NULL, 3 * page, both, private, -1, 0);
+    CHECK(memory != MAP_FAILED && memory[0] == 0 && memory[3 * page - 1] == 0);
+    memset(memory, 'x', 3 * page);
+
+    // A hole in the middle, which gets filled again.
+    CHECK(munmap(memory + page, page) == 0);
+    CHECK_ERROR(mprotect(memory, 3 * page, PROT_READ), ENOMEM);
+    CHECK_ERROR(write(1, memory + page, 1), EFAULT);
+    CHECK(mmap(memory + page, page, both, private | MAP_FIXED, -1, 0) == memory + page);
+    CHECK(memory[page - 1] == 'x' && memory[page] == 0);
+
+    // The kernel obeys the permissions too.
+    CHECK(mprotect(memory, page, PROT_NONE) == 0);
+    CHECK_ERROR(write(1, memory, 1), EFAULT);
+    CHECK(mprotect(memory, page, PROT_READ) == 0 && memory[0] == 'x');
+    CHECK_ERROR(pipe((int *)memory), EFAULT);
+
+    // Instructions that were just written: "return the argument plus one".
+    CHECK(mprotect(memory, page, both) == 0);
+    ((unsigned *)memory)[0] = 0xE2800001; // add r0, r0, #1
+    ((unsigned *)memory)[1] = 0xE12FFF1E; // bx lr
+    CHECK(mprotect(memory, page, PROT_READ | PROT_EXEC) == 0);
+    CHECK(((int (*)(int))memory)(41) == 42);
+    CHECK(munmap(memory, 3 * page) == 0);
+
+    int status = run(child_uses_protected_memory);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+    status = run(child_uses_removed_memory);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+
+    // A file, starting from its second page.
+    int fd = open("a", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    for (int i = 0; i < page + 5; i++)
+        write(fd, i < page ? "-" : "+", 1);
+    memory = mmap(NULL, page, both, MAP_PRIVATE, fd, page);
+    CHECK(memory != MAP_FAILED && memcmp(memory, "+++++\0", 6) == 0);
+    memory[0] = '!'; // changes only our copy
+    CHECK(pread(fd, memory + 1, 1, page) == 1 && memory[1] == '+');
+    CHECK(lseek(fd, 0, SEEK_CUR) == page + 5 && munmap(memory, page) == 0);
+    close(fd);
+    unlink("a");
+
+    CHECK_ERROR((int)mmap(NULL, 0, both, private, -1, 0), EINVAL);
+    CHECK_ERROR((int)mmap(NULL, page, both, MAP_PRIVATE, 99, 0), EBADF);
+    CHECK_ERROR((int)mmap((void *)0x8000, page, both, private | MAP_FIXED, -1, 0), EINVAL);
+    CHECK_ERROR((int)mmap(NULL, 0x3F000000, both, private, -1, 0), ENOMEM);
+    CHECK_ERROR(munmap((void *)0x40000001, page), EINVAL);
+}
+
+static _Thread_local int own_variable = 5;
+
+static void test_system(void)
+{
+    struct utsname name;
+    CHECK(uname(&name) == 0 && strcmp(name.machine, "armv6l") == 0);
+    CHECK(getuid() == 0 && getegid() == 0 && getpid() > 0);
+    CHECK(own_variable++ == 5 && own_variable == 6);
+
+    struct timespec resolution, before, after, wait = { 0, 20000000 };
+    CHECK(clock_getres(CLOCK_MONOTONIC, &resolution) == 0 && resolution.tv_nsec == 1000);
+    CHECK_ERROR(clock_gettime(99, &before), EINVAL);
+    clock_gettime(CLOCK_MONOTONIC, &before);
+    CHECK(clock_nanosleep(CLOCK_MONOTONIC, 0, &wait, NULL) == 0);
+    clock_gettime(CLOCK_MONOTONIC, &after);
+    CHECK(after.tv_sec > before.tv_sec || after.tv_nsec - before.tv_nsec >= 20000000);
+    // Until a time that has already passed.
+    CHECK(clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &before, NULL) == 0);
+    wait.tv_nsec = 1000000000;
+    CHECK_ERROR(nanosleep(&wait, NULL), EINVAL);
 }
 
 static void test_bad_arguments(void)
@@ -376,11 +559,13 @@ int main(int argc, char **argv)
         return 1;
     }
     test_files();
+    test_more_files();
     test_directories();
     test_processes();
     test_pipes();
+    test_memory();
+    test_system();
     test_bad_arguments();
     test_library();
-    printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
-    return failures != 0;
+    return report_checks();
 }

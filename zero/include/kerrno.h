@@ -1,5 +1,5 @@
-// Error numbers, with the same values as in newlib, the C library that programs
-// will use. System calls return them as negative numbers.
+// Error numbers, with the same values as in Linux. System calls return them as negative
+// numbers.
 #pragma once
 
 #define ENOENT       2  // no such file or directory
@@ -30,7 +30,11 @@
 #define EROFS        30 // read-only
 #define EPIPE        32 // nobody reads this pipe any more
 #define ERANGE       34 // doesn't fit
-#define ENOSYS       88 // no such system call
-#define ENOTEMPTY    90 // directory not empty
-#define ENAMETOOLONG 91 // name too long
-#define ETIMEDOUT    116 // took too long
+#define ENAMETOOLONG 36 // name too long
+#define ENOSYS       38 // no such system call
+#define ENOTEMPTY    39 // directory not empty
+#define ETIMEDOUT    110 // took too long
+
+// A system call that was stopped by a signal returns this if it can simply be made again
+// afterwards. Programs never see it: the call either is made again, or returns EINTR.
+#define ERESTART     512

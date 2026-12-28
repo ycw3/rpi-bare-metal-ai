@@ -8,89 +8,30 @@
 #include "kstring.h"
 #include "pages.h"
 #include "panic.h"
-#include "signals.h"
+#include "system_calls.h"
+#include "user_memory.h"
 
-#define MAX_PROCESSES     32
-#define KERNEL_STACK_SIZE 8192
-#define USER_STACK_SIZE   (64 * 1024)
+#define MAX_PROCESSES 32
 
-// The heap and the stack grow towards each other. The space between them makes sure that
-// a program that uses too much stack is stopped, instead of overwriting its heap.
-#define HEAP_LIMIT (USER_END - USER_STACK_SIZE - 0x100000)
-
-// Slot 0 is the idle process, which runs when no other can. Slot 1 is the first real
-// one.
+// Slot 0 is the idle thread's process. It has no program. Slot 1 is the first real one.
 static struct process processes[MAX_PROCESSES];
 struct process *current = &processes[0];
 static struct process *const first = &processes[1];
 
 static uint32_t page_tables[MAX_PROCESSES][TABLE_ENTRIES] TABLE_ALIGNED;
-static uint8_t kernel_stacks[MAX_PROCESSES][KERNEL_STACK_SIZE] __attribute__((aligned(8)));
 
 // process_execute() needs a second table, because the old program has to stay intact
-// until the new one is complete. The idle process doesn't need its own, so use that.
+// until the new one is complete. The idle process doesn't need its own, so use that. This
+// is NULL while a process is busy with it.
 static uint32_t *spare_table = page_tables[0];
-
-// Written at the far end of each kernel stack. If it changes, the stack was too
-// small.
-#define STACK_GUARD 0x57AC6A2Du
-
-static int last_pid;
-static bool turn_is_over;
-
-// Switching
-
-// Picks the next process that can run, going round the table so that each one gets
-// its turn, and switches to it. Interrupts must be blocked.
-static void switch_to_next(void)
-{
-    size_t start = current - processes;
-    struct process *next = &processes[0];
-    for (size_t i = 1; i <= MAX_PROCESSES; i++) {
-        size_t slot = (start + i) % MAX_PROCESSES;
-        if (slot != 0 && processes[slot].state == PROCESS_READY) {
-            next = &processes[slot];
-            break;
-        }
-    }
-
-    turn_is_over = false;
-    if (next == current)
-        return;
-
-    size_t slot = next - processes;
-    if (slot != 0 && *(uint32_t *)kernel_stacks[slot] != STACK_GUARD)
-        panic("%s[%d] ran out of kernel stack", next->name, next->pid);
-
-    struct process *previous = current;
-    current = next;
-    mmu_use(next->page_table);
-    cpu_switch_stack(&previous->kernel_sp, next->kernel_sp);
-    // By the time we get here, some other process has switched back to this one.
-}
-
-void process_run(void)
-{
-    for (;;) {
-        cpu_interrupts_block();
-        switch_to_next();
-        cpu_wait_for_interrupt(); // back here, so nothing can run for now
-        cpu_interrupts_allow();
-    }
-}
-
-void process_before_resuming(void)
-{
-    if (current->stopped_by)
-        process_end(current->stopped_by);
-    if (turn_is_over)
-        switch_to_next();
-}
 
 // Arguments
 
 // The page will be the last one of the program's stack.
 #define ARGUMENTS_ADDRESS (USER_END - PAGE_SIZE)
+
+// How much of the page to keep free for what arguments_finish() adds.
+#define ARGUMENTS_RESERVED (sizeof ((struct arguments *)0)->addresses + 128)
 
 bool arguments_init(struct arguments *arguments)
 {
@@ -116,9 +57,7 @@ int arguments_end_list(struct arguments *arguments)
 int arguments_add(struct arguments *arguments, const char *string)
 {
     size_t size = kstrlen(string) + 1;
-    // Leave enough room for the list of addresses.
-    if (arguments->count == MAX_ARGUMENTS
-        || size + sizeof arguments->addresses + 8 > arguments->start)
+    if (arguments->count == MAX_ARGUMENTS || size + ARGUMENTS_RESERVED > arguments->start)
         return -E2BIG;
     arguments->start -= size;
     memcpy(arguments->page + arguments->start, string, size);
@@ -126,22 +65,59 @@ int arguments_add(struct arguments *arguments, const char *string)
     return 0;
 }
 
-// Puts the list of addresses below the strings, and sets the registers that the
-// program starts with: argc in r0, argv in r1 and the environment in r2.
-static void arguments_finish(struct arguments *arguments, struct trap_frame *frame)
+// Puts something into the page, below what is already there. Returns the address where the
+// program will see it.
+static uint32_t arguments_push(struct arguments *arguments, const void *data, size_t size)
 {
-    size_t size = arguments->count * sizeof(uint32_t);
-    size_t start = (arguments->start - size) & ~7u; // sp must be a multiple of 8
-    memcpy(arguments->page + start, arguments->addresses, size);
+    arguments->start = (arguments->start - size) & ~3u;
+    memcpy(arguments->page + arguments->start, data, size);
+    return ARGUMENTS_ADDRESS + arguments->start;
+}
 
-    size_t argc = 0;
+// Completes what the program finds on its stack. From sp upwards:
+//
+//   argc
+//   the addresses of the arguments, and a 0
+//   the addresses of the environment's strings, and a 0
+//   the facts, each one a number and a value
+//   what all of those addresses point to
+static void arguments_finish(struct arguments *arguments, const struct elf_program *program,
+                             struct trap_frame *frame)
+{
+    // The C library uses these to make some mistakes in programs harder to exploit. All we
+    // have to start from is the time, so they can be guessed. Don't use them for secrets.
+    uint32_t random[4];
+    uint32_t value = (uint32_t)timer_us() | 1;
+    for (int i = 0; i < 4; i++) {
+        value ^= value << 13;
+        value ^= value >> 17;
+        value ^= value << 5;
+        random[i] = value;
+    }
+
+    // Without the feature, the C library would call functions that Linux provides at the
+    // top of memory. Without the platform, it would use instructions for ARMv7, which this
+    // CPU doesn't have.
+    const uint32_t facts[] = {
+        FACT_HEADERS, program->headers,
+        FACT_HEADER_SIZE, ELF_HEADER_SIZE,
+        FACT_HEADER_COUNT, program->header_count,
+        FACT_PAGE_SIZE, PAGE_SIZE,
+        FACT_FEATURES, FEATURE_THREAD_POINTER,
+        FACT_PLATFORM, arguments_push(arguments, "v6l", 4),
+        FACT_RANDOM, arguments_push(arguments, random, sizeof random),
+        FACT_END, 0,
+    };
+    uint32_t argc = 0;
     while (arguments->addresses[argc])
         argc++;
-    uint32_t argv = ARGUMENTS_ADDRESS + start;
-    frame->r[0] = argc;
-    frame->r[1] = argv;
-    frame->r[2] = argv + (argc + 1) * sizeof(uint32_t);
-    frame->user_sp = argv;
+
+    size_t addresses_size = arguments->count * sizeof(uint32_t);
+    // sp must be a multiple of 8.
+    arguments->start -= (arguments->start - sizeof facts - addresses_size - sizeof argc) % 8;
+    arguments_push(arguments, facts, sizeof facts);
+    arguments_push(arguments, arguments->addresses, addresses_size);
+    frame->user_sp = arguments_push(arguments, &argc, sizeof argc);
 }
 
 // Starting programs
@@ -152,12 +128,12 @@ static bool map_user_stack(uint32_t *table, void *last_page)
         void *page = page_alloc();
         if (!page)
             return false;
-        if (!mmu_map(table, at, page, MAP_WRITE)) {
+        if (!mmu_map(table, at, page, MAP_READ | MAP_WRITE)) {
             page_free(page);
             return false;
         }
     }
-    return mmu_map(table, ARGUMENTS_ADDRESS, last_page, MAP_WRITE);
+    return mmu_map(table, ARGUMENTS_ADDRESS, last_page, MAP_READ | MAP_WRITE);
 }
 
 // Loads a program into an empty table, and fills in the frame to start it with.
@@ -181,7 +157,7 @@ static int load_program(uint32_t *table, const char *path, struct arguments *arg
     mmu_table_init(table);
     error = elf_load(table, file, &program);
     file_close(file);
-    if (!error && program.end > HEAP_LIMIT)
+    if (!error && program.end > MAPPINGS_END)
         error = -ENOMEM;
     if (!error && !map_user_stack(table, arguments->page))
         error = -ENOMEM;
@@ -191,7 +167,7 @@ static int load_program(uint32_t *table, const char *path, struct arguments *arg
     }
 
     memset(frame, 0, sizeof *frame);
-    arguments_finish(arguments, frame);
+    arguments_finish(arguments, &program, frame);
     frame->pc = program.entry;
     frame->cpsr = CPSR_PROGRAM_START;
     *heap = PAGE_ROUND_UP(program.end);
@@ -215,22 +191,6 @@ static struct process *find_unused(void)
             return p;
     }
     return NULL;
-}
-
-// Makes a new process look as if it had been in a trap, and had then been switched
-// away from. At the top of its kernel stack goes the trap frame, and below it what
-// cpu_switch_stack() would have pushed, returning to trap_return().
-static void prepare_kernel_stack(struct process *p, const struct trap_frame *frame)
-{
-    uint8_t *stack = kernel_stacks[p - processes];
-    *(uint32_t *)stack = STACK_GUARD;
-
-    struct trap_frame *copy = (struct trap_frame *)(stack + KERNEL_STACK_SIZE) - 1;
-    *copy = *frame;
-
-    p->kernel_sp = (uint32_t *)copy - SWITCH_REGISTERS;
-    memset(p->kernel_sp, 0, SWITCH_REGISTERS * sizeof(uint32_t));
-    p->kernel_sp[SWITCH_REGISTERS - 1] = (uintptr_t)trap_return; // lr
 }
 
 int process_start_first(const char *path)
@@ -261,44 +221,48 @@ int process_start_first(const char *path)
     file_share(console);
     first->files[0] = first->files[1] = first->files[2] = console;
 
-    first->pid = first->group = ++last_pid;
+    first->pid = first->group = thread_new(first, &frame)->id;
     first->is_protected = true; // it takes care of all the others
     first->page_table = table;
     first->heap_start = first->heap_end = heap;
     kstrlcpy(first->name, last_part(path), sizeof first->name);
     kstrlcpy(first->directory, "/", sizeof first->directory);
-    prepare_kernel_stack(first, &frame);
-    first->state = PROCESS_READY;
+    first->state = PROCESS_RUNNING;
     return first->pid;
 }
 
 void process_start_kernel(const char *name, void (*function)(void))
 {
     struct process *p = find_unused();
-    if (!p)
+    struct thread *thread = p ? thread_new_in_kernel(p, function) : NULL;
+    if (!thread)
         panic("no room for the kernel process %s", name);
 
     size_t slot = p - processes;
     if (!p->page_table)
         p->page_table = page_tables[slot];
     mmu_table_init(p->page_table); // only the kernel's part
-    p->pid = p->group = ++last_pid;
+    p->pid = p->group = thread->id;
     p->is_protected = true;
     kstrlcpy(p->name, name, sizeof p->name);
-
-    // cpu_switch_stack() returns to whatever is in lr, so that can just as well be the
-    // start of a function.
-    struct trap_frame unused = { 0 };
-    prepare_kernel_stack(p, &unused);
-    p->kernel_sp[SWITCH_REGISTERS - 1] = (uintptr_t)function;
-    p->state = PROCESS_READY;
+    p->state = PROCESS_RUNNING;
 }
 
-int process_fork(const struct trap_frame *frame)
+int process_fork(const struct trap_frame *frame, uint32_t stack)
 {
+    struct trap_frame child_frame = *frame;
+    child_frame.r[0] = 0; // what fork() returns in the child
+    if (stack)
+        child_frame.user_sp = stack;
+
+    // The child has only one thread, a copy of the one that called fork(). It can't run
+    // before we are done, since nothing here waits.
     struct process *child = find_unused();
-    if (!child)
+    struct thread *thread = child ? thread_new(child, &child_frame) : NULL;
+    if (!thread)
         return -EAGAIN;
+    thread->pointer = current_thread->pointer;
+    thread->blocked_signals = current_thread->blocked_signals;
 
     uint32_t *table = child->page_table;
     if (!table)
@@ -306,87 +270,126 @@ int process_fork(const struct trap_frame *frame)
     mmu_table_init(table);
     if (!mmu_table_copy(table, current->page_table)) {
         mmu_table_clear(table);
+        thread->state = THREAD_UNUSED;
         return -ENOMEM;
     }
 
     *child = *current;
-    child->pid = ++last_pid;
+    child->pid = thread->id;
     child->parent = current;
     child->page_table = table;
+    child->survivor = NULL;
     child->is_protected = false;
+    child->pending_signals = 0;
+    child->alarm_at = 0;
     for (int fd = 0; fd < MAX_FDS; fd++) {
         if (child->files[fd])
             file_share(child->files[fd]);
     }
-
-    struct trap_frame child_frame = *frame;
-    child_frame.r[0] = 0; // what fork() returns in the child
-    prepare_kernel_stack(child, &child_frame);
-    child->state = PROCESS_READY;
     return child->pid;
+}
+
+bool process_has_to_end_thread(void)
+{
+    return current->survivor && current->survivor != current_thread;
+}
+
+// Ends all threads of the current process except this one. Returns false if another thread
+// is already doing that. Then this one has to end too.
+static bool end_other_threads(void)
+{
+    if (process_has_to_end_thread())
+        return false;
+    current->survivor = current_thread;
+
+    // A thread can only end when it is not in the middle of something. Waiting threads stop
+    // waiting, and the ones that are busy in the program get interrupted by the timer. See
+    // thread_wait() and process_before_resuming().
+    for (struct thread *t = NULL; (t = thread_next(current, t));) {
+        if (t->state == THREAD_WAITING)
+            t->state = THREAD_READY;
+    }
+    while (process_count_threads(current) > 1)
+        thread_wait_for_sure(&current->survivor);
+    current->survivor = NULL;
+    return true;
+}
+
+int process_count_threads(const struct process *process)
+{
+    int count = 0;
+    for (struct thread *t = NULL; (t = thread_next(process, t));)
+        count++;
+    return count;
 }
 
 int process_execute(const char *path, struct arguments *arguments, struct trap_frame *frame)
 {
+    // Another process may be waiting for its other threads to end, below.
+    while (!spare_table) {
+        if (!thread_wait(&spare_table))
+            return -ERESTART;
+    }
+    if (process_has_to_end_thread())
+        return -ERESTART;
+
+    uint32_t *new_table = spare_table;
     struct trap_frame new_frame;
     uintptr_t heap;
-    int error = load_program(spare_table, path, arguments, &new_frame, &heap);
+    int error = load_program(new_table, path, arguments, &new_frame, &heap);
     if (error)
         return error;
 
     // From here on, nothing can go wrong. Swap the tables and throw away the old
     // program.
+    spare_table = NULL;
+    end_other_threads();
     uint32_t *old_table = current->page_table;
-    current->page_table = spare_table;
-    spare_table = old_table;
-    mmu_use(current->page_table);
+    current->page_table = new_table;
+    mmu_use(new_table);
     mmu_table_clear(old_table);
+    spare_table = old_table;
+    threads_wake(&spare_table);
+
     current->heap_start = current->heap_end = heap;
+    current_thread->id = current->pid; // in case it wasn't the first one
+    current_thread->pointer = 0;
+    current_thread->clear_at_end = 0;
+    signals_forget_handlers();
+    for (int fd = 0; fd < MAX_FDS; fd++) {
+        if (current->files[fd] && (current->close_on_exec & 1u << fd)) {
+            file_close(current->files[fd]);
+            current->files[fd] = NULL;
+        }
+    }
 
     kstrlcpy(current->name, last_part(path), sizeof current->name);
     *frame = new_frame;
     return 0;
 }
 
-int process_set_heap_end(uintptr_t end)
-{
-    if (end == 0)
-        return current->heap_end;
-    if (end < current->heap_start)
-        return -EINVAL;
-    if (end > HEAP_LIMIT)
-        return -ENOMEM;
-
-    uintptr_t mapped = PAGE_ROUND_UP(current->heap_end);
-    uintptr_t wanted = PAGE_ROUND_UP(end);
-    while (mapped < wanted) {
-        void *page = page_alloc();
-        if (!page || !mmu_map(current->page_table, mapped, page, MAP_WRITE)) {
-            if (page)
-                page_free(page);
-            // Give back what this call has added so far.
-            while (mapped > PAGE_ROUND_UP(current->heap_end)) {
-                mapped -= PAGE_SIZE;
-                mmu_unmap(current->page_table, mapped);
-            }
-            return -ENOMEM;
-        }
-        mapped += PAGE_SIZE;
-    }
-    while (mapped > wanted) {
-        mapped -= PAGE_SIZE;
-        mmu_unmap(current->page_table, mapped);
-    }
-    current->heap_end = end;
-    return end;
-}
-
 // Ending
+
+void process_end_thread(void)
+{
+    // Whoever waits for this thread to end finds out here. For the C library, that is when
+    // it can use the thread's stack for something else.
+    uint32_t zero = 0;
+    uintptr_t address = current_thread->clear_at_end;
+    if (address && copy_to_program(address, &zero, sizeof zero) == 0)
+        futex_wake(address, 1);
+
+    cpu_interrupts_block();
+    threads_wake(&current->survivor);
+    thread_disappear();
+}
 
 void process_end(int wait_status)
 {
     if (current == first)
         panic("the first process ended with status 0x%x", wait_status);
+    if (!end_other_threads())
+        process_end_thread();
 
     for (int fd = 0; fd < MAX_FDS; fd++) {
         if (current->files[fd])
@@ -403,15 +406,20 @@ void process_end(int wait_status)
         if (p->state != PROCESS_UNUSED && p->parent == current)
             p->parent = first;
     }
-    process_wake(first);
+    threads_wake(first);
 
-    // The slot stays in use until the parent has asked for the result. That is also
-    // what makes it safe that we are still on this process's kernel stack.
+    // Tell the parent. If it ignores that on purpose, it won't ask for the result either,
+    // so give that job to the first process too.
+    threads_wake(current->parent);
+    if (current->parent->signal_actions[SIGCHLD].handler == SIG_IGN)
+        current->parent = first;
+    else
+        signal_send(current->parent, SIGCHLD);
+
+    // The slot stays in use until the parent has asked for the result.
     current->wait_status = wait_status;
     current->state = PROCESS_ENDED;
-    process_wake(current->parent);
-    switch_to_next();
-    panic("a process that had ended was resumed");
+    thread_disappear();
 }
 
 static bool is_wanted_child(const struct process *p, int pid)
@@ -443,8 +451,8 @@ int process_wait_for_child(int pid, int *wait_status, bool dont_wait)
             return -ECHILD;
         if (dont_wait)
             return 0;
-        if (!process_wait(current))
-            return -EINTR;
+        if (!thread_wait(current))
+            return -ERESTART;
     }
 }
 
@@ -457,23 +465,18 @@ int process_signal(int pid, int signal)
 
     uint32_t before = cpu_interrupts_block();
     bool found = false;
-    int stopped = 0;
+    int count = 0;
     for (struct process *p = first; p < processes + MAX_PROCESSES; p++) {
-        if (p->state != PROCESS_READY && p->state != PROCESS_WAITING)
+        if (p->state != PROCESS_RUNNING)
             continue;
         if (pid > 0 ? p->pid != pid : p->group != -pid)
             continue;
         found = true;
-        if (signal == 0 || p->is_protected) // 0 only asks whether the process exists
-            continue;
-        if (signal != SIGKILL && (p->ignored_signals & (1u << signal)))
-            continue;
-        p->stopped_by = signal;
-        p->state = PROCESS_READY; // so that it finds out
-        stopped++;
+        if (signal != 0) // that only asks whether the process exists
+            count += signal_send(p, signal);
     }
     cpu_interrupts_restore(before);
-    return found ? stopped : -ESRCH;
+    return found ? count : -ESRCH;
 }
 
 int process_set_group(int pid, int group)
@@ -489,6 +492,15 @@ int process_set_group(int pid, int group)
     return -ESRCH;
 }
 
+int process_get_group(int pid)
+{
+    for (struct process *p = first; p < processes + MAX_PROCESSES; p++) {
+        if (p->state != PROCESS_UNUSED && p->pid == (pid ? pid : current->pid))
+            return p->group;
+    }
+    return -ESRCH;
+}
+
 bool process_get_info(unsigned slot, struct process_info *info)
 {
     if (slot >= MAX_PROCESSES)
@@ -499,59 +511,36 @@ bool process_get_info(unsigned slot, struct process_info *info)
     info->parent = p->parent ? p->parent->pid : 0;
     info->group = p->group;
     info->state = p->state;
+    bool all_wait = true;
+    for (struct thread *t = NULL; (t = thread_next(p, t));) {
+        info->threads++;
+        all_wait = all_wait && t->state == THREAD_WAITING;
+    }
+    if (p->state == PROCESS_RUNNING && all_wait)
+        info->state = PROCESS_WAITING;
     kstrlcpy(info->name, p->name, sizeof info->name);
     return true;
 }
 
-// Waiting
+// Alarms
 
-bool process_wait(const void *event)
+void processes_tick(void)
 {
-    uint32_t before = cpu_interrupts_block();
-    if (!current->stopped_by) {
-        current->waiting_for = event;
-        current->state = PROCESS_WAITING;
-        switch_to_next();
-    }
-    cpu_interrupts_restore(before);
-    return !current->stopped_by;
-}
-
-void process_wake(const void *event)
-{
-    uint32_t before = cpu_interrupts_block();
+    uint64_t now = timer_us();
     for (struct process *p = first; p < processes + MAX_PROCESSES; p++) {
-        if (p->state == PROCESS_WAITING && p->waiting_for == event)
-            p->state = PROCESS_READY;
+        if (p->state == PROCESS_RUNNING && p->alarm_at && p->alarm_at <= now) {
+            signal_send(p, SIGALRM);
+            p->alarm_at = p->alarm_interval ? now + p->alarm_interval : 0;
+        }
     }
-    cpu_interrupts_restore(before);
 }
 
-// The event that sleeping processes wait for.
-static const char clock_ticked;
+// On the way back to a program
 
-void process_tick(void)
+void process_before_resuming(struct trap_frame *frame, bool was_interrupted)
 {
-    turn_is_over = true;
-    process_wake(&clock_ticked);
-}
-
-int process_sleep_until(uint64_t time_us)
-{
-    int error = 0;
-    uint32_t before = cpu_interrupts_block();
-    while (!error && timer_us() < time_us) {
-        if (!process_wait(&clock_ticked))
-            error = -EINTR;
-    }
-    cpu_interrupts_restore(before);
-    return error;
-}
-
-void process_sleep_ms(uint32_t milliseconds)
-{
-    if (current == &processes[0])
-        delay_us(milliseconds * 1000);
-    else
-        process_sleep_until(timer_us() + milliseconds * 1000ull);
+    thread_before_resuming();
+    if (process_has_to_end_thread())
+        process_end_thread();
+    signals_handle(frame, was_interrupted);
 }
