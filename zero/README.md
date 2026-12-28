@@ -42,6 +42,9 @@ Run these from this directory:
 Type in the terminal, not in the QEMU window: the window acts as a USB keyboard,
 which the kernel can't read yet.
 
+QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`.
+It keeps its contents from one run to the next. Delete it to start over.
+
 ## Run on a real Zero W
 
 1. Run `make sdcard`. The first time, this downloads the Pi's own firmware.
@@ -80,6 +83,9 @@ the `screen` line on the serial port says whether the kernel got a display.
 | `kernel/` | Everything else, including the text screen and font. It uses no board registers |
 | `linker.ld` | Where the kernel's parts go in memory |
 | `sdcard/config.txt` | Settings for the Pi's firmware |
+| `user/` | Programs, and the files that are put into the kernel and on the card |
+| `tools/` | Scripts and programs that the build uses |
+| `third_party/` | The FatFs library |
 | `docs/` | The code walkthrough and the script that builds it |
 | `tests/` | The QEMU boot test and the `kprintf` test |
 

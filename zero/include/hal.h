@@ -3,6 +3,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 extern const char board_name[];
@@ -28,6 +29,12 @@ uintptr_t memory_size(void);
 // Status LED.
 void led_init(void);
 void led_set(bool on);
+
+// The SD card, one block at a time. These return false if something goes wrong.
+#define SDCARD_BLOCK_SIZE 512
+bool sdcard_init(void);
+bool sdcard_read(uint32_t block, void *buffer);
+bool sdcard_write(uint32_t block, const void *buffer);
 
 // Time since power-on.
 uint64_t timer_us(void);

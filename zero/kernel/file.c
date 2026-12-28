@@ -13,6 +13,7 @@ static const struct mount {
     const struct filesystem *filesystem;
 } mounts[] = {
     { "/dev", &device_filesystem },
+    { "/sd", &fat_filesystem },
     { "", &ram_filesystem },
 };
 

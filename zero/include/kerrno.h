@@ -8,10 +8,12 @@
 #define EBADF        9  // not an open file, or not open for this
 #define EAGAIN       11 // too many processes
 #define ENOMEM       12 // out of memory
+#define EACCES       13 // not allowed
 #define EFAULT       14 // bad address
 #define EBUSY        16 // in use
 #define EEXIST       17 // already exists
 #define EXDEV        18 // on different filesystems
+#define ENODEV       19 // no such device
 #define ENOTDIR      20 // not a directory
 #define EISDIR       21 // is a directory
 #define EINVAL       22 // makes no sense

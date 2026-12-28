@@ -115,3 +115,27 @@ pointer to a function that the filesystem provided. That is how the next stage c
 add the SD card, and the one after it pipes, without changing a single program.
 
 **Try it.** Add a file to `user/files/`, and print it from `user/files.c`.
+
+## Stage 6: the SD card
+
+**What it adds.** The files on the SD card are at `/sd`, and can be read and changed.
+
+**Read it in this order**
+
+1. `user/card.c`: nothing in it is new, except that the paths start with `/sd`.
+2. `kernel/fatfs.c`: our file interface on one side, the FatFs library on the other.
+3. `board/sdcard.c`, from the bottom up: reading a block, sending a command, then
+   everything it takes to get the card started.
+4. `tools/make_card.c`: the same FatFs library, running on your computer.
+
+**The idea to take away.** There are three layers, and each one only knows the next.
+A filesystem turns files into numbered blocks, a driver turns blocks into commands,
+and the controller turns commands into signals on the wires.
+
+**Try it.** Run `make run` twice. The count goes up, because it is kept in
+`build/card.img`. The SD card driver uses one data wire and one block at a time. Using
+four wires, or many blocks per command, makes it several times faster.
+
+**On the real Pi.** `/sd` is the card you booted from, and programs can change it.
+QEMU's SD card is much more forgiving than a real one, so use a card with nothing
+important on it.

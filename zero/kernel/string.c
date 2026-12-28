@@ -67,6 +67,16 @@ int memcmp(const void *a, const void *b, size_t count)
     return 0;
 }
 
+char *strchr(const char *string, int c)
+{
+    for (;; string++) {
+        if (*string == (char)c)
+            return (char *)string;
+        if (*string == '\0')
+            return NULL;
+    }
+}
+
 size_t kstrlen(const char *string)
 {
     size_t length = 0;

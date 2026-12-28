@@ -51,6 +51,11 @@ struct filesystem {
 
 extern const struct filesystem ram_filesystem;
 extern const struct filesystem device_filesystem;
+extern const struct filesystem fat_filesystem;
+
+// Looks for an SD card with a FAT filesystem. Without one, using anything in /sd
+// fails with ENODEV.
+int fatfs_mount(void);
 
 // Prepares the root directory. Call this before using any files.
 void files_init(void);

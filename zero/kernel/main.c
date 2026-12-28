@@ -21,7 +21,8 @@ extern const char ramdisk_start[], ramdisk_end[];
 
 // What to run once the kernel is ready.
 static const char *const programs[] = {
-    "/bin/crash", "/bin/count", "/bin/count", "/bin/files", "/bin/hello",
+    "/bin/crash", "/bin/count", "/bin/count",
+    "/bin/files", "/bin/card",  "/bin/hello",
 };
 
 // Runs inside the timer interrupt.
@@ -61,6 +62,12 @@ void kernel_main(void)
     mmu_init(ram_end);
     pages_init((uintptr_t)__kernel_end, ram_end);
     kprintf("  mmu     on, %u pages available\n", (unsigned)pages_available());
+
+    int error = fatfs_mount();
+    if (error)
+        kprintf("  sd card not available (error %d)\n", -error);
+    else
+        kprintf("  sd card mounted at /sd\n");
 
     kprintf("  uptime  %llu us\n", (unsigned long long)timer_us());
 

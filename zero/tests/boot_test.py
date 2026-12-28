@@ -3,7 +3,8 @@
 The screen check takes a screenshot, turns it back into text using the kernel's
 own font, and expects it to match everything the serial port printed.
 
-Usage: boot_test.py <QEMU command line>   ("make test-boot" fills it in)
+Usage: boot_test.py <build directory> <QEMU command line>
+("make test-boot" fills it in)
 """
 
 import concurrent.futures
@@ -38,7 +39,8 @@ def load_font():
 
 
 class Machine:
-    def __init__(self, name, command, width, height):
+    def __init__(self, name, command, width=1280, height=720, card=None):
+        """card is an SD card image, which the kernel may change."""
         self.name = name
         self.width, self.height = width, height
         self.scale = max(1, height // 540)
@@ -53,7 +55,8 @@ class Machine:
             command
             + ["-display", "none", "-qmp", f"unix:{socket_path},server=on,wait=off"]
             + ["-global", f"bcm2835-fb.xres={width}"]
-            + ["-global", f"bcm2835-fb.yres={height}"],
+            + ["-global", f"bcm2835-fb.yres={height}"]
+            + (["-drive", f"file={card},if=sd,format=raw"] if card else []),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         )
@@ -225,7 +228,7 @@ def test_programs(machine, font):
 
 
 FILES_OUTPUT = """\
-/ contains: dev/ bin/ tmp/ welcome.txt
+/ contains: dev/ sd/ bin/ tmp/ welcome.txt
 /welcome.txt: Welcome! This file was built into the kernel.
 /missing.txt: error 2
 /tmp/demo/notes.txt: Hello, file!
@@ -238,6 +241,29 @@ def test_files(machine, font):
     for line in FILES_OUTPUT.splitlines():
         machine.wait_for(line + "\r\n")
     machine.passed("files in memory")
+
+
+def test_card(new_machine, build):
+    """Uses two machines, one after the other, with the same card."""
+    with tempfile.TemporaryDirectory() as directory:
+        card = os.path.join(directory, "card.img")
+        tool = os.path.join(build, "make_card")
+        subprocess.check_call(
+            [tool, "create", card, "readme.txt=user/card/readme.txt"]
+        )
+        for count in ("1 time", "2 times"):
+            with new_machine("SD card", card=card) as machine:
+                machine.wait_for("sd card mounted at /sd\r\n")
+                machine.wait_for("/sd contains: readme.txt")
+                machine.wait_for(f"This program has run {count}\r\n")
+        printed = subprocess.check_output([tool, "print", card, "count.txt"])
+        assert printed == b"2\n", printed
+        machine.passed("files survive a restart")
+
+    with new_machine("no SD card") as machine:
+        machine.wait_for("sd card not available")
+        machine.wait_for("Can't open the SD card: error 19\r\n")
+        machine.passed("reports it and carries on")
 
 
 KERNEL_CRASHES = {
@@ -260,19 +286,30 @@ def test_kernel_crash(keys):
 
 
 def main():
+    build, *command = sys.argv[1:]
     font = load_font()
 
-    def run(test, name, width=1280, height=720):
-        with Machine(name, sys.argv[1:], width, height) as machine:
+    def new_machine(name, *arguments, **options):
+        return Machine(name, command, *arguments, **options)
+
+    def run(test, *arguments):
+        with new_machine(*arguments) as machine:
             test(machine, font)
 
-    tests = [(test_display, f"{w}x{h} display", w, h) for w, h in DISPLAY_SIZES]
-    tests += [(test_programs, "programs"), (test_files, "files")]
-    tests += [(test_kernel_crash(keys), f"kernel crash {keys}") for keys in KERNEL_CRASHES]
-
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-        for finished in [pool.submit(run, *test) for test in tests]:
-            finished.result()
+        tests = [
+            pool.submit(run, test_display, f"{width}x{height} display", width, height)
+            for width, height in DISPLAY_SIZES
+        ]
+        tests += [
+            pool.submit(run, test_kernel_crash(keys), f"kernel crash {keys}")
+            for keys in KERNEL_CRASHES
+        ]
+        tests.append(pool.submit(run, test_programs, "programs"))
+        tests.append(pool.submit(run, test_files, "files"))
+        tests.append(pool.submit(test_card, new_machine, build))
+        for test in tests:
+            test.result()
     print("PASS: boot test")
 
 

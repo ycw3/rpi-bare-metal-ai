@@ -25,7 +25,8 @@ CFLAGS   := $(CPUFLAGS) -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding \
             -fno-strict-aliasing -fno-tree-loop-distribute-patterns -I. -Iinclude -MMD -MP
 LDFLAGS  := $(CPUFLAGS) -nostdlib -static -T linker.ld -Wl,--build-id=none
 
-SOURCES := $(wildcard arch/*.S arch/*.c board/*.c kernel/*.c)
+SOURCES := $(wildcard arch/*.S arch/*.c board/*.c kernel/*.c) \
+           third_party/fatfs/ff.c third_party/fatfs/ffunicode.c
 OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES)) $(BUILD)/user/ramdisk.S.o
 
 .PHONY: all run debug gdb test test-boot test-printf test-path disasm sdcard docs where clean help
@@ -42,28 +43,42 @@ $(BUILD)/%.o: % Makefile
 	@mkdir -p $(dir $@)
 	$(CROSS)gcc $(CFLAGS) -c $< -o $@
 
+# An SD card for QEMU, with everything in user/card on it. It keeps its contents from
+# one run to the next. Delete it to start over.
+CARD       := $(BUILD)/card.img
+CARD_FILES := $(wildcard user/card/*)
+
+$(BUILD)/make_card: tools/make_card.c $(wildcard third_party/fatfs/*)
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -std=gnu11 -Wall -Wextra -DFF_USE_MKFS=1 -I. -o $@ \
+		tools/make_card.c third_party/fatfs/ff.c third_party/fatfs/ffunicode.c
+
+$(CARD): $(BUILD)/make_card $(CARD_FILES)
+	$(BUILD)/make_card create $@ $(foreach f,$(CARD_FILES),$(notdir $(f))=$(f))
+
 # Loads the image at 0x8000 and starts it there, as the Pi's firmware does. The
 # usual "-kernel kernel.img" would treat it as Linux and load it at 0x10000.
 QEMUFLAGS := -M raspi0 -device loader,file=$(IMG),addr=0x8000,cpu-num=0 \
              -monitor none -serial stdio
 # The size of the pretend HDMI display.
 QEMUSCREEN := -global bcm2835-fb.xres=1280 -global bcm2835-fb.yres=720
+QEMUCARD   := -drive file=$(CARD),if=sd,format=raw
 
-run: $(IMG)
+run: $(IMG) $(CARD)
 	@echo "Type here, not in the QEMU window. Press Ctrl-C to quit."
-	$(QEMU) $(QEMUFLAGS) $(QEMUSCREEN)
+	$(QEMU) $(QEMUFLAGS) $(QEMUSCREEN) $(QEMUCARD)
 
-debug: $(IMG)
+debug: $(IMG) $(CARD)
 	@echo "Paused at the first instruction. Run 'make gdb' in another terminal."
-	$(QEMU) $(QEMUFLAGS) $(QEMUSCREEN) -s -S
+	$(QEMU) $(QEMUFLAGS) $(QEMUSCREEN) $(QEMUCARD) -s -S
 
 gdb: $(ELF)
 	$(GDB) $(ELF) -ex "target remote :1234"
 
 test: test-printf test-path test-boot
 
-test-boot: $(IMG)
-	$(PYTHON) tests/boot_test.py $(QEMU) $(QEMUFLAGS)
+test-boot: $(IMG) $(CARD)
+	$(PYTHON) tests/boot_test.py $(BUILD) $(QEMU) $(QEMUFLAGS)
 
 # Runs on this computer, not the Pi: compares our printf with the C library's.
 test-printf:
@@ -131,7 +146,7 @@ $(BUILD)/firmware/%:
 
 sdcard: $(IMG) $(FIRMWARE)
 	@mkdir -p $(BUILD)/sdcard
-	cp $(IMG) $(FIRMWARE) sdcard/config.txt $(BUILD)/sdcard/
+	cp $(IMG) $(FIRMWARE) sdcard/config.txt $(CARD_FILES) $(BUILD)/sdcard/
 	@echo "Copy everything in $(BUILD)/sdcard/ to a FAT32 SD card."
 
 # The code walkthrough, served by GitHub Pages from ../docs.
