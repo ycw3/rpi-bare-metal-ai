@@ -45,6 +45,7 @@ _Static_assert(sizeof(struct elf_segment) == ELF_HEADER_SIZE, "as in the file");
 #define SEGMENT_LOAD    1
 #define SEGMENT_EXECUTE (1u << 0)
 #define SEGMENT_WRITE   (1u << 1)
+#define SEGMENT_READ    (1u << 2)
 
 static bool header_is_valid(const struct elf_header *header)
 {
@@ -76,7 +77,8 @@ static int read_at(struct file *file, uint32_t offset, void *buffer, size_t size
 
 static int load_segment(uint32_t *table, struct file *file, const struct elf_segment *segment)
 {
-    unsigned flags = (segment->flags & SEGMENT_WRITE ? MAP_WRITE : 0)
+    unsigned flags = (segment->flags & SEGMENT_READ ? MAP_READ : 0)
+                   | (segment->flags & SEGMENT_WRITE ? MAP_WRITE : 0)
                    | (segment->flags & SEGMENT_EXECUTE ? MAP_EXECUTE : 0);
 
     uint32_t start = segment->address;
@@ -84,7 +86,7 @@ static int load_segment(uint32_t *table, struct file *file, const struct elf_seg
     uint32_t end = start + segment->size_in_memory;
 
     for (uint32_t at = PAGE_ROUND_DOWN(start); at < end; at += PAGE_SIZE) {
-        if (mmu_find(table, at, false))
+        if (mmu_page(table, at))
             return -ENOEXEC; // overlaps another segment
 
         uint8_t *page = page_alloc();

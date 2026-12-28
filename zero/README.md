@@ -34,7 +34,7 @@ Run these from this directory:
 
 | Command | What it does |
 |---|---|
-| `make` | Builds `build/kernel.img` |
+| `make` | Builds `build/kernel.img`. The first time, this takes a minute longer, for the C library |
 | `make run` | Runs it in QEMU: the screen in a window, the serial port in your terminal (Ctrl-C quits) |
 | `make test` | Boots it in QEMU and tests everything from the screen to the shell |
 | `make debug` | Runs it in QEMU, paused; then use `make gdb` in a second terminal |
@@ -101,10 +101,10 @@ screen /dev/cu.usbserial-0001 115200
 | `kernel/` | Everything else, including the text screen and font. It uses no board registers |
 | `linker.ld` | Where the kernel's parts go in memory |
 | `sdcard/config.txt` | Settings for the Pi's firmware |
-| `user/` | Programs: each `.c` file becomes a command. `user/lib/` connects them to the C library |
+| `user/` | Programs: each `.c` file becomes a command |
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
-| `third_party/` | The FatFs library |
+| `third_party/` | FatFs, for the SD card's filesystem, and musl, the C library for programs |
 | `docs/` | The code walkthrough: its two pages, the parts they share, and the script that builds them |
 | `tests/` | The tests: `boot_test.py` runs the system in QEMU, the others run on your computer |
 

@@ -9,11 +9,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "file.h"
+
 // file_calls.c
+struct file *get_file(int fd); // the file behind a descriptor of this process, or NULL
 int sys_read(int fd, uintptr_t buffer, size_t size);
 int sys_write(int fd, uintptr_t buffer, size_t size);
 int sys_readv(int fd, uintptr_t parts, size_t count);
 int sys_writev(int fd, uintptr_t parts, size_t count);
+int sys_pread64(int fd, uintptr_t buffer, size_t size, int64_t position);
+int sys_pwrite64(int fd, uintptr_t buffer, size_t size, int64_t position);
 int sys_lseek(int fd, int offset, int from);
 int sys_llseek(int fd, uint32_t high, uint32_t low, uintptr_t result, int from);
 int sys_open(uintptr_t path, int flags);
@@ -24,6 +29,8 @@ int sys_dup3(int fd, int new_fd, int flags);
 int sys_pipe2(uintptr_t result, int flags);
 int sys_fcntl64(int fd, int command, int argument);
 int sys_ioctl(int fd, unsigned request, uintptr_t argument);
+int sys_ftruncate64(int fd, int64_t size);
+int sys_fsync(int fd);
 int sys_statx(int fd, uintptr_t path, int flags, uintptr_t result);
 int sys_getdents64(int fd, uintptr_t buffer, size_t size);
 int sys_unlink(uintptr_t path);
@@ -32,7 +39,19 @@ int sys_mkdir(uintptr_t path);
 int sys_rename(uintptr_t from, uintptr_t to);
 int sys_chdir(uintptr_t path);
 int sys_getcwd(uintptr_t buffer, size_t size);
+int sys_access(uintptr_t path);
+int sys_readlink(uintptr_t path);
+
+// memory_calls.c
+int sys_brk(uintptr_t end);
+int sys_mmap2(uintptr_t address, size_t size, unsigned protection, int flags, int fd,
+              uint32_t first_page);
+int sys_munmap(uintptr_t address, size_t size);
+int sys_mprotect(uintptr_t address, size_t size, unsigned protection);
 
 // time_calls.c
 int sys_clock_gettime64(int clock, uintptr_t result);
+int sys_clock_getres(int clock, uintptr_t result);
 int sys_nanosleep(uintptr_t request);
+int sys_clock_nanosleep(int clock, int flags, uintptr_t request);
+int sys_clock_nanosleep_time64(int clock, int flags, uintptr_t request);

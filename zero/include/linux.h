@@ -77,6 +77,18 @@ struct buffer_part {
 
 #define MAX_BUFFER_PARTS 1024
 
+// For mmap2() and mprotect(). The first three are MAP_READ, MAP_WRITE and MAP_EXECUTE in
+// arch/mmu.h.
+#define PROT_READ  1
+#define PROT_WRITE 2
+#define PROT_EXEC  4
+#define PROT_ALL   7
+
+#define MAP_SHARED    0x01 // other processes see the changes, and so does the file
+#define MAP_PRIVATE   0x02 // nobody else does
+#define MAP_FIXED     0x10 // at exactly this address
+#define MAP_ANONYMOUS 0x20 // not from a file: empty
+
 // Commands for fcntl().
 #define F_DUPFD         0
 #define F_GETFD         1
@@ -99,7 +111,18 @@ struct window_size {
 #define CLOCK_REALTIME  0
 #define CLOCK_MONOTONIC 1
 
+#define TIMER_ABSTIME 1 // sleep until this time, instead of for this long
+
+// For uname().
+#define SYSTEM_NAME_SIZE 65
+struct system_name {
+    char system[SYSTEM_NAME_SIZE], computer[SYSTEM_NAME_SIZE], release[SYSTEM_NAME_SIZE],
+         version[SYSTEM_NAME_SIZE], cpu[SYSTEM_NAME_SIZE], domain[SYSTEM_NAME_SIZE];
+};
+
 #define WNOHANG 1 // for wait4(): don't wait
+
+#define CLONE_THREAD 0x10000 // for clone(): a thread, not a process
 
 struct signal_action {
     uint32_t handler; // SIG_DFL, SIG_IGN or a function in the program

@@ -99,23 +99,50 @@ disasm: $(ELF)
 	$(CROSS)objdump -d -S $< > $(BUILD)/kernel.asm
 	@echo "Wrote $(BUILD)/kernel.asm"
 
+USER_CPUFLAGS := -mcpu=arm1176jzf-s -marm -mfloat-abi=soft
+
+# musl, the C library for programs. This compiles the original source code, which takes a
+# while but has to be done only once. Emptying MAKEFLAGS lets it use several jobs even if
+# this make doesn't.
+MUSL         := $(BUILD)/musl
+MUSL_SOURCE  := third_party/musl/musl-1.2.6.tar.gz
+MUSL_LIBRARY := $(MUSL)/lib/libc.a
+
+$(MUSL_LIBRARY): $(MUSL_SOURCE)
+	@echo "Building the C library. The first time takes about a minute."
+	@rm -rf $(BUILD)/musl-build $(MUSL)
+	@mkdir -p $(BUILD)/musl-build
+	@tar -xzf $< -C $(BUILD)/musl-build --strip-components 1
+	@cd $(BUILD)/musl-build && CC=$(CROSS)gcc CROSS_COMPILE=$(CROSS) \
+		CFLAGS="$(USER_CPUFLAGS)" ./configure --target=arm-linux-musleabi \
+		--prefix=$(CURDIR)/$(MUSL) --disable-shared > configure.log 2>&1
+	@MAKEFLAGS= $(MAKE) -C $(BUILD)/musl-build -j 8 install > $(BUILD)/musl-build/make.log 2>&1 \
+		|| { tail $(BUILD)/musl-build/make.log; exit 1; }
+	@touch $@
+
 # Programs. Each .c file in user/ is one. They are separate from the kernel: all they
-# share with it is the list of system calls. They use newlib, the C library that comes
-# with the compiler.
+# share with it is the list of system calls.
+#
+# The compiler is made for programs without an operating system, and comes with another C
+# library. -nostdinc and -nostdlib make it forget that one, so the headers, the code around
+# main() and the library itself all have to be named here. -lgcc is the compiler's own
+# library, for things that the CPU has no instruction for. -iquote is for the few headers
+# that programs share with the kernel. Others have the same names as the C library's.
 #
 # -ffunction-sections and --gc-sections: leave out functions that aren't used.
-PROGRAMS       := $(patsubst user/%.c,$(BUILD)/user/%.elf,$(wildcard user/*.c))
-USER_CFLAGS    := -mcpu=arm1176jzf-s -marm -mfloat-abi=soft -std=gnu11 -O2 -g \
-                  -Wall -Wextra -ffunction-sections -Iinclude -Iuser/lib -MMD -MP
-USER_LIBRARY   := $(patsubst %,$(BUILD)/user/%.o,$(wildcard user/lib/*.S user/lib/*.c))
+PROGRAMS    := $(patsubst user/%.c,$(BUILD)/user/%.elf,$(wildcard user/*.c))
+USER_CFLAGS := $(USER_CPUFLAGS) -std=gnu11 -O2 -g -Wall -Wextra -ffunction-sections \
+               -nostdinc -isystem $(MUSL)/include \
+               -isystem $(shell $(CROSS)gcc -print-file-name=include) -iquote include -MMD -MP
 
-$(BUILD)/user/%.elf: $(BUILD)/user/user/%.c.o $(USER_LIBRARY) user/program.ld
-	$(CROSS)gcc $(USER_CFLAGS) -nostartfiles -static -T user/program.ld \
-		-Wl,--build-id=none -Wl,--gc-sections -o $(@:.elf=.debug.elf) \
-		$< $(USER_LIBRARY) -lm
+$(BUILD)/user/%.elf: $(BUILD)/user/%.c.o user/program.ld
+	$(CROSS)gcc $(USER_CFLAGS) -nostdlib -static -T user/program.ld \
+		-Wl,--build-id=none -Wl,--gc-sections -Wl,-z,noexecstack \
+		-o $(@:.elf=.debug.elf) $(MUSL)/lib/crt1.o $(MUSL)/lib/crti.o $< \
+		-Wl,--start-group $(MUSL_LIBRARY) -lgcc -Wl,--end-group $(MUSL)/lib/crtn.o
 	$(CROSS)strip -o $@ $(@:.elf=.debug.elf)
 
-$(BUILD)/user/%.o: % Makefile
+$(BUILD)/user/%.c.o: user/%.c Makefile $(MUSL_LIBRARY)
 	@mkdir -p $(dir $@)
 	$(CROSS)gcc $(USER_CFLAGS) -c $< -o $@
 
@@ -171,4 +198,4 @@ help:
 	@echo "make docs     rebuild the code walkthrough in ../docs/zero/"
 	@echo "make clean    delete build/"
 
--include $(OBJECTS:.o=.d) $(USER_LIBRARY:.o=.d) $(PROGRAMS:$(BUILD)/user/%.elf=$(BUILD)/user/user/%.c.d)
+-include $(OBJECTS:.o=.d) $(PROGRAMS:.elf=.c.d)

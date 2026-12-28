@@ -14,7 +14,6 @@
 #include <unistd.h>
 
 #include "syscalls.h"
-#include "user.h"
 
 // A real program to start, damage and delete.
 #define PROGRAM "/tmp/program"
@@ -28,7 +27,10 @@ static const int calls[] = {
     SYS_BRK, SYS_IOCTL, SYS_SETPGID, SYS_DUP2, SYS_GETPPID, SYS_WAIT4, SYS_LLSEEK,
     SYS_READV, SYS_WRITEV, SYS_NANOSLEEP, SYS_RT_SIGACTION, SYS_GETCWD, SYS_GETDENTS64,
     SYS_FCNTL64, SYS_SET_TID_ADDRESS, SYS_DUP3, SYS_PIPE2, SYS_STATX, SYS_CLOCK_GETTIME64,
-    SYS_SET_TLS, SYS_PROCESS_INFO, SYS_FREE_PAGES, 9999,
+    SYS_ACCESS, SYS_UMASK, SYS_READLINK, SYS_MUNMAP, SYS_FSYNC, SYS_CLONE, SYS_UNAME,
+    SYS_MPROTECT, SYS_GETPGID, SYS_PREAD64, SYS_PWRITE64, SYS_MMAP2, SYS_MMAP2, SYS_MMAP2,
+    SYS_FTRUNCATE64, SYS_GETTID, SYS_TKILL, SYS_CLOCK_NANOSLEEP, SYS_CLOCK_GETRES,
+    SYS_CLOCK_NANOSLEEP_TIME64, SYS_PROCESS_INFO, SYS_FREE_PAGES, 9999,
 };
 
 static int random_argument(void)
@@ -57,6 +59,7 @@ static int is_allowed(int number, int a)
 {
     switch (number) {
     case SYS_KILL:
+    case SYS_TKILL:
         return a > 5000; // the shell and init have lower numbers
     default:
         return 1;
@@ -77,11 +80,12 @@ static void make_calls(int seed, int count)
             arguments[j] = random_argument();
         if (!is_allowed(number, arguments[0]))
             continue;
-        int result = raw_system_call(number, arguments[0], arguments[1], arguments[2],
-                                     arguments[3], arguments[4], arguments[5]);
-        if (number == SYS_FORK && result == 0)
+        int result = syscall(number, arguments[0], arguments[1], arguments[2],
+                             arguments[3], arguments[4], arguments[5]);
+        int is_fork = number == SYS_FORK || number == SYS_CLONE;
+        if (is_fork && result == 0)
             _exit(0);
-        if (number == SYS_FORK && result > 0)
+        if (is_fork && result > 0)
             waitpid(result, NULL, 0);
     }
 }

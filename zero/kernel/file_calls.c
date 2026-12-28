@@ -12,7 +12,7 @@
 #include "tty.h"
 #include "user_memory.h"
 
-static struct file *get_file(int fd)
+struct file *get_file(int fd)
 {
     return fd >= 0 && fd < MAX_FDS ? current->files[fd] : NULL;
 }
@@ -96,6 +96,32 @@ int sys_readv(int fd, uintptr_t parts, size_t count)
 int sys_writev(int fd, uintptr_t parts, size_t count)
 {
     return for_each_part(fd, parts, count, sys_write);
+}
+
+// Reads or writes somewhere else in the file, without moving there for good.
+static int at_position(int fd, uintptr_t buffer, size_t size, int64_t position,
+                       int (*function)(int fd, uintptr_t buffer, size_t size))
+{
+    struct file *file = get_file(fd);
+    if (!file)
+        return -EBADF;
+    uint32_t before = file->position;
+    int result = file_seek(file, position, SEEK_SET);
+    if (result < 0)
+        return result;
+    result = function(fd, buffer, size);
+    file->operations->seek(file, before);
+    return result;
+}
+
+int sys_pread64(int fd, uintptr_t buffer, size_t size, int64_t position)
+{
+    return at_position(fd, buffer, size, position, sys_read);
+}
+
+int sys_pwrite64(int fd, uintptr_t buffer, size_t size, int64_t position)
+{
+    return at_position(fd, buffer, size, position, sys_write);
 }
 
 int sys_lseek(int fd, int offset, int from)
@@ -270,6 +296,24 @@ int sys_ioctl(int fd, unsigned request, uintptr_t argument)
     }
 }
 
+int sys_ftruncate64(int fd, int64_t size)
+{
+    struct file *file = get_file(fd);
+    if (!file)
+        return -EBADF;
+    if ((file->flags & O_ACCMODE) == O_RDONLY || !file->operations->resize || size < 0)
+        return -EINVAL;
+    return size > INT32_MAX ? -EFBIG : file->operations->resize(file, size);
+}
+
+int sys_fsync(int fd)
+{
+    struct file *file = get_file(fd);
+    if (!file)
+        return -EBADF;
+    return file->operations->sync ? file->operations->sync(file) : 0;
+}
+
 // Information about files
 
 int sys_statx(int fd, uintptr_t path_address, int flags, uintptr_t result)
@@ -303,6 +347,23 @@ int sys_statx(int fd, uintptr_t path_address, int flags, uintptr_t result)
         .blocks = (info.size + 511) / 512,
     };
     return copy_to_program(result, &statx, sizeof statx);
+}
+
+// Everyone may do everything, so all that matters is whether the file exists.
+int sys_access(uintptr_t path_address)
+{
+    char path[PATH_SIZE];
+    struct file_info info;
+    int error = get_path(path_address, path);
+    return error ? error : file_info(path, &info);
+}
+
+// Returns where a symbolic link points. There are none, but programs ask, to find out
+// whether something is one.
+int sys_readlink(uintptr_t path)
+{
+    int error = sys_access(path);
+    return error ? error : -EINVAL;
 }
 
 // Fills the buffer with as many entries as fit.

@@ -5,11 +5,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "arch/mmu.h"
 #include "arch/trap.h"
 #include "file.h"
 #include "process_info.h"
 
 #define MAX_FDS 16
+
+// A program's memory, from USER_START up: its code and variables, the heap, free space,
+// what it got from mmap(), and its stack. The heap grows up and mmap() hands out memory
+// from the top down, so they share the free space. Between mmap() and the stack is a gap,
+// so that a program that uses too much stack is stopped instead of overwriting something.
+#define USER_STACK_SIZE (64 * 1024)
+#define MAPPINGS_END    (USER_END - USER_STACK_SIZE - 0x100000)
 
 struct process {
     int pid;
@@ -73,8 +81,9 @@ void process_start_kernel(const char *name, void (*function)(void));
 _Noreturn void process_run(void);
 
 // Makes a copy of the current process. Returns the copy's pid. The copy itself sees 0
-// as the result of the same system call.
-int process_fork(const struct trap_frame *frame);
+// as the result of the same system call. It continues on the same stack, or on this one
+// if that isn't 0.
+int process_fork(const struct trap_frame *frame, uint32_t stack);
 
 // Replaces the current process's program. The arguments are two lists: argv and the
 // environment. They are used up unless there is an error.
@@ -93,12 +102,9 @@ int process_wait_for_child(int pid, int *wait_status, bool dont_wait);
 // negative error number. May be called from an interrupt.
 int process_signal(int pid, int signal);
 
+// For both, a pid of 0 means the current process.
 int process_set_group(int pid, int group);
-
-// Moves the end of the current process's heap, to give it more memory or take some
-// back. Returns the new end, or a negative error number. An address of 0 only asks
-// where the end is.
-int process_set_heap_end(uintptr_t end);
+int process_get_group(int pid);
 
 // Fills in what is in this slot of the process table. Returns false after the last.
 bool process_get_info(unsigned slot, struct process_info *info);

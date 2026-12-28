@@ -242,6 +242,28 @@ can use its C library too, without changing it.
 **Try it.** Compare `include/syscalls.h` with the version before this one. Then look at
 `user/lib/syscalls.c`: newlib isn't written for Linux, so it needs some translation now.
 
+## Stage 11: musl
+
+**What it adds.** Programs use musl, a complete C library that many Linux systems are built
+on. It is the original source code, without any changes. For that, programs can now ask for
+memory anywhere, not only at the end of the heap, and there are a dozen more system calls.
+
+**Read it in this order**
+
+1. `user/posixtest.c`, `test_memory()`: what programs can do with memory now.
+2. `kernel/memory_calls.c`: `sys_brk()` for small things, `sys_mmap2()` for large ones.
+3. `program_page_flags()` and `mmu_protect()` in `arch/mmu.c`: memory that nobody may use is
+   useful too, to catch mistakes.
+4. `user/program.ld`: what a C library needs from a program besides code and data.
+5. The rules for `MUSL_LIBRARY` and the programs in the `Makefile`.
+
+**The idea to take away.** In stage 8, twenty functions of our own connected the C library
+to the kernel. They are gone, and nothing took their place, because the kernel now does what
+the library expects. That is what an interface that many systems share is good for.
+
+**Try it.** Unpack `third_party/musl/musl-1.2.6.tar.gz` and follow `puts()` from
+`src/stdio/puts.c` down to the `svc` instruction in `arch/arm/syscall_arch.h`.
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:
@@ -250,7 +272,9 @@ This is a useful part of POSIX, not all of it. The larger gaps:
 |---|---|
 | Signal handlers | Signals can end a process or be ignored, but not call a function |
 | Users and permissions | Everyone may do everything |
-| Threads, `mmap`, `select`, sockets | Programs that need them won't build |
+| Threads, `poll`, `select`, sockets | Programs that use them build, but these calls fail |
+| Memory shared between processes | `mmap` only gives a process memory of its own |
+| File times and inode numbers | `stat` reports 0 for them |
 | Terminal settings (`termios`) | No full-screen programs, such as editors |
 | A clock | Time starts at 0 when the Pi is turned on |
 | Hard and symbolic links | FAT doesn't have them either |

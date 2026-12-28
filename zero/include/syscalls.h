@@ -17,6 +17,7 @@
 #define SYS_CHDIR           12  // (path)
 #define SYS_LSEEK           19  // (fd, offset, from) -> new position
 #define SYS_GETPID          20  // () -> pid
+#define SYS_ACCESS          33  // (path, mode) whether the file exists
 #define SYS_KILL            37  // (pid, signal)
 #define SYS_RENAME          38  // (from, to)
 #define SYS_MKDIR           39  // (path, mode)
@@ -26,23 +27,44 @@
 #define SYS_BRK             45  // (address, or 0 to ask) -> where the heap ends
 #define SYS_IOCTL           54  // (fd, request, argument)
 #define SYS_SETPGID         57  // (pid, group)
+#define SYS_UMASK           60  // (mode) -> the mode before
 #define SYS_DUP2            63  // (fd, new fd) -> new fd
 #define SYS_GETPPID         64  // () -> pid of the parent
+#define SYS_READLINK        85  // (path, buffer, size) -> length
+#define SYS_MUNMAP          91  // (address, size)
 #define SYS_WAIT4           114 // (pid, int *status, options, usage) -> pid
+#define SYS_FSYNC           118 // (fd)
+#define SYS_CLONE           120 // (flags, stack, ...) -> pid, like fork
+#define SYS_UNAME           122 // (struct system_name *name)
+#define SYS_MPROTECT        125 // (address, size, protection)
+#define SYS_GETPGID         132 // (pid) -> group
 #define SYS_LLSEEK          140 // (fd, offset / 2^32, rest, int64_t *position, from)
 #define SYS_READV           145 // (fd, struct buffer_part *parts, count) -> bytes read
 #define SYS_WRITEV          146 // (fd, struct buffer_part *parts, count) -> bytes written
 #define SYS_NANOSLEEP       162 // (struct time32 *time, struct time32 *remaining)
 #define SYS_RT_SIGACTION    174 // (signal, new action, old action, size of a signal set)
+#define SYS_PREAD64         180 // (fd, buffer, size, unused, position in r4 and r5)
+#define SYS_PWRITE64        181 // (fd, buffer, size, unused, position in r4 and r5)
 #define SYS_GETCWD          183 // (buffer, size) -> size of the path, including the \0
+#define SYS_MMAP2           192 // (address, size, protection, flags, fd, page) -> address
+#define SYS_FTRUNCATE64     194 // (fd, unused, size in r2 and r3)
+#define SYS_GETUID32        199 // () -> 0
+#define SYS_GETGID32        200 // () -> 0
+#define SYS_GETEUID32       201 // () -> 0
+#define SYS_GETEGID32       202 // () -> 0
 #define SYS_GETDENTS64      217 // (fd, buffer, size) -> bytes, or 0 at the end
 #define SYS_FCNTL64         221 // (fd, command, argument)
+#define SYS_GETTID          224 // () -> pid
+#define SYS_TKILL           238 // (pid, signal)
 #define SYS_EXIT_GROUP      248 // (status)
 #define SYS_SET_TID_ADDRESS 256 // (address) -> pid
+#define SYS_CLOCK_GETRES    264 // (clock, struct time32 *resolution)
+#define SYS_CLOCK_NANOSLEEP 265 // (clock, flags, struct time32 *time, *remaining)
 #define SYS_DUP3            358 // (fd, new fd, flags) -> new fd
 #define SYS_PIPE2           359 // (int fds[2], flags)
 #define SYS_STATX           397 // (fd, path, flags, mask, struct statx *info)
 #define SYS_CLOCK_GETTIME64 403 // (clock, struct time64 *time)
+#define SYS_CLOCK_NANOSLEEP_TIME64 407 // like 265, but with struct time64
 
 // On ARM, Linux has a few more of its own, far away from the others.
 #define SYS_SET_TLS 0xF0005 // (value) sets the thread pointer

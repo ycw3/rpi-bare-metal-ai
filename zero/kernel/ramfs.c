@@ -116,20 +116,25 @@ static int create(const char *path, uint32_t type, struct node **result)
     return 0;
 }
 
-static void free_contents(struct node *node)
+// Makes a file shorter.
+static void cut_off(struct node *node, uint32_t size)
 {
-    for (size_t i = 0; i < MAX_PAGES && i * PAGE_SIZE < node->size; i++) {
+    for (size_t i = PAGE_ROUND_UP(size) / PAGE_SIZE; i * PAGE_SIZE < node->size; i++) {
         if (node->contents[i])
             page_free(node->contents[i]);
         node->contents[i] = NULL;
     }
-    node->size = 0;
+    // The rest of the last page has to be zeros if the file gets longer again.
+    size_t offset = size % PAGE_SIZE;
+    if (offset && node->contents[size / PAGE_SIZE])
+        memset(node->contents[size / PAGE_SIZE] + offset, 0, PAGE_SIZE - offset);
+    node->size = size;
 }
 
 static void free_if_unused(struct node *node)
 {
     if (node->removed && node->users == 0) {
-        free_contents(node);
+        cut_off(node, 0);
         page_free(node);
     }
 }
@@ -197,6 +202,17 @@ static int seek(struct file *file, uint32_t position)
     return 0;
 }
 
+static int resize(struct file *file, uint32_t size)
+{
+    struct node *node = file->data;
+    if (size > MAX_SIZE)
+        return -EFBIG;
+    if (size < node->size)
+        cut_off(node, size);
+    node->size = size;
+    return 0;
+}
+
 static void node_info(const struct node *node, struct file_info *info)
 {
     *info = (struct file_info){ .type = node->type, .size = node->size };
@@ -233,6 +249,7 @@ static const struct file_operations file_operations = {
     .write = file_write_ram,
     .info = open_info,
     .seek = seek,
+    .resize = resize,
     .close = close,
 };
 
@@ -263,7 +280,7 @@ static int open(const char *path, int flags, struct file *file)
         file->operations = &directory_operations;
     } else {
         if (writing && (flags & O_TRUNC))
-            free_contents(node);
+            cut_off(node, 0);
         file->operations = &file_operations;
     }
     file->data = node;

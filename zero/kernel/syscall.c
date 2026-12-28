@@ -4,7 +4,6 @@
 #include <stddef.h>
 
 #include "arch/cpu.h"
-#include "arch/mmu.h"
 #include "file.h"
 #include "kerrno.h"
 #include "pages.h"
@@ -53,6 +52,16 @@ static int sys_execve(uintptr_t path_address, uintptr_t argv, uintptr_t environm
     return error;
 }
 
+// Linux's fork, with a choice of what the new process shares with this one, and a stack
+// for it. The C library uses it to run another program in system() and popen(). It asks to
+// share the memory until then, but only because that is faster, so a copy will do.
+static int sys_clone(unsigned flags, uint32_t stack, const struct trap_frame *frame)
+{
+    if (flags & CLONE_THREAD)
+        return -EINVAL;
+    return process_fork(frame, stack);
+}
+
 static int sys_wait4(int pid, uintptr_t status_address, int options, uintptr_t usage)
 {
     if (usage)
@@ -97,14 +106,6 @@ static int sys_rt_sigaction(int signal, uintptr_t new_address, uintptr_t old_add
     return old_address ? copy_to_program(old_address, &old, sizeof old) : 0;
 }
 
-// Unlike the others, this doesn't report errors. If the heap can't end where the program
-// asked, it stays as it was, and the program can tell from the result.
-static int sys_brk(uintptr_t end)
-{
-    process_set_heap_end(end);
-    return current->heap_end;
-}
-
 // The C library keeps what belongs to a thread in one place, and expects its address in a
 // register that programs can read but only the kernel is supposed to change.
 static int sys_set_tls(uint32_t value)
@@ -112,6 +113,15 @@ static int sys_set_tls(uint32_t value)
     current->thread_pointer = value;
     cpu_set_thread_pointer(value);
     return 0;
+}
+
+static int sys_uname(uintptr_t result)
+{
+    static const struct system_name name = {
+        .system = "rpi-bare-metal-ai", .computer = "raspberrypi", .release = "1",
+        .version = "1", .cpu = "armv6l",
+    };
+    return copy_to_program(result, &name, sizeof name);
 }
 
 static int sys_process_info(unsigned slot, uintptr_t result)
@@ -136,6 +146,12 @@ static int sys_crash(int how)
     return -EINVAL;
 }
 
+// A 64-bit number takes up two registers.
+static int64_t wide(uint32_t low, uint32_t high)
+{
+    return (int64_t)((uint64_t)high << 32 | low);
+}
+
 int system_call(struct trap_frame *frame)
 {
     uint32_t *r = frame->r;
@@ -145,6 +161,8 @@ int system_call(struct trap_frame *frame)
     case SYS_WRITE:          return sys_write(r[0], r[1], r[2]);
     case SYS_READV:          return sys_readv(r[0], r[1], r[2]);
     case SYS_WRITEV:         return sys_writev(r[0], r[1], r[2]);
+    case SYS_PREAD64:        return sys_pread64(r[0], r[1], r[2], wide(r[4], r[5]));
+    case SYS_PWRITE64:       return sys_pwrite64(r[0], r[1], r[2], wide(r[4], r[5]));
     case SYS_LSEEK:          return sys_lseek(r[0], r[1], r[2]);
     case SYS_LLSEEK:         return sys_llseek(r[0], r[1], r[2], r[3], r[4]);
     case SYS_OPEN:           return sys_open(r[0], r[1]);
@@ -164,23 +182,47 @@ int system_call(struct trap_frame *frame)
     case SYS_RENAME:         return sys_rename(r[0], r[1]);
     case SYS_CHDIR:          return sys_chdir(r[0]);
     case SYS_GETCWD:         return sys_getcwd(r[0], r[1]);
+    case SYS_ACCESS:         return sys_access(r[0]);
+    case SYS_READLINK:       return sys_readlink(r[0]);
+    case SYS_FTRUNCATE64:    return sys_ftruncate64(r[0], wide(r[2], r[3]));
+    case SYS_FSYNC:          return sys_fsync(r[0]);
+
+    case SYS_BRK:            return sys_brk(r[0]);
+    case SYS_MMAP2:          return sys_mmap2(r[0], r[1], r[2], r[3], r[4], r[5]);
+    case SYS_MUNMAP:         return sys_munmap(r[0], r[1]);
+    case SYS_MPROTECT:       return sys_mprotect(r[0], r[1], r[2]);
 
     case SYS_CLOCK_GETTIME64: return sys_clock_gettime64(r[0], r[1]);
+    case SYS_CLOCK_GETRES:    return sys_clock_getres(r[0], r[1]);
     case SYS_NANOSLEEP:       return sys_nanosleep(r[0]);
+    case SYS_CLOCK_NANOSLEEP: return sys_clock_nanosleep(r[0], r[1], r[2]);
+    case SYS_CLOCK_NANOSLEEP_TIME64: return sys_clock_nanosleep_time64(r[0], r[1], r[2]);
 
     case SYS_EXIT:
     case SYS_EXIT_GROUP:      process_end((r[0] & 0xFF) << 8);
     case SYS_GETPID:
+    case SYS_GETTID:
     case SYS_SET_TID_ADDRESS: return current->pid;
     case SYS_GETPPID:         return current->parent ? current->parent->pid : 0;
-    case SYS_FORK:            return process_fork(frame);
+    case SYS_FORK:            return process_fork(frame, 0);
+    case SYS_CLONE:           return sys_clone(r[0], r[1], frame);
     case SYS_EXECVE:          return sys_execve(r[0], r[1], r[2], frame);
     case SYS_WAIT4:           return sys_wait4(r[0], r[1], r[2], r[3]);
-    case SYS_KILL:            return sys_kill(r[0], r[1]);
+    case SYS_KILL:
+    case SYS_TKILL:           return sys_kill(r[0], r[1]);
     case SYS_RT_SIGACTION:    return sys_rt_sigaction(r[0], r[1], r[2]);
     case SYS_SETPGID:         return process_set_group(r[0], r[1]);
-    case SYS_BRK:             return sys_brk(r[0]);
+    case SYS_GETPGID:         return process_get_group(r[0]);
     case SYS_SET_TLS:         return sys_set_tls(r[0]);
+    case SYS_UNAME:           return sys_uname(r[0]);
+
+    // There is only one user, number 0, who may do everything. So there are no permissions
+    // that a program could want to take away from new files either.
+    case SYS_GETUID32:
+    case SYS_GETGID32:
+    case SYS_GETEUID32:
+    case SYS_GETEGID32:
+    case SYS_UMASK:           return 0;
 
     case SYS_PROCESS_INFO:    return sys_process_info(r[0], r[1]);
     case SYS_FREE_PAGES:      return pages_available();

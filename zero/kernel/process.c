@@ -12,11 +12,6 @@
 
 #define MAX_PROCESSES     32
 #define KERNEL_STACK_SIZE 8192
-#define USER_STACK_SIZE   (64 * 1024)
-
-// The heap and the stack grow towards each other. The space between them makes sure that
-// a program that uses too much stack is stopped, instead of overwriting its heap.
-#define HEAP_LIMIT (USER_END - USER_STACK_SIZE - 0x100000)
 
 // Slot 0 is the idle process, which runs when no other can. Slot 1 is the first real
 // one.
@@ -191,12 +186,12 @@ static bool map_user_stack(uint32_t *table, void *last_page)
         void *page = page_alloc();
         if (!page)
             return false;
-        if (!mmu_map(table, at, page, MAP_WRITE)) {
+        if (!mmu_map(table, at, page, MAP_READ | MAP_WRITE)) {
             page_free(page);
             return false;
         }
     }
-    return mmu_map(table, ARGUMENTS_ADDRESS, last_page, MAP_WRITE);
+    return mmu_map(table, ARGUMENTS_ADDRESS, last_page, MAP_READ | MAP_WRITE);
 }
 
 // Loads a program into an empty table, and fills in the frame to start it with.
@@ -220,7 +215,7 @@ static int load_program(uint32_t *table, const char *path, struct arguments *arg
     mmu_table_init(table);
     error = elf_load(table, file, &program);
     file_close(file);
-    if (!error && program.end > HEAP_LIMIT)
+    if (!error && program.end > MAPPINGS_END)
         error = -ENOMEM;
     if (!error && !map_user_stack(table, arguments->page))
         error = -ENOMEM;
@@ -333,7 +328,7 @@ void process_start_kernel(const char *name, void (*function)(void))
     p->state = PROCESS_READY;
 }
 
-int process_fork(const struct trap_frame *frame)
+int process_fork(const struct trap_frame *frame, uint32_t stack)
 {
     struct process *child = find_unused();
     if (!child)
@@ -360,6 +355,8 @@ int process_fork(const struct trap_frame *frame)
 
     struct trap_frame child_frame = *frame;
     child_frame.r[0] = 0; // what fork() returns in the child
+    if (stack)
+        child_frame.user_sp = stack;
     prepare_kernel_stack(child, &child_frame);
     child->state = PROCESS_READY;
     return child->pid;
@@ -392,39 +389,6 @@ int process_execute(const char *path, struct arguments *arguments, struct trap_f
     kstrlcpy(current->name, last_part(path), sizeof current->name);
     *frame = new_frame;
     return 0;
-}
-
-int process_set_heap_end(uintptr_t end)
-{
-    if (end == 0)
-        return current->heap_end;
-    if (end < current->heap_start)
-        return -EINVAL;
-    if (end > HEAP_LIMIT)
-        return -ENOMEM;
-
-    uintptr_t mapped = PAGE_ROUND_UP(current->heap_end);
-    uintptr_t wanted = PAGE_ROUND_UP(end);
-    while (mapped < wanted) {
-        void *page = page_alloc();
-        if (!page || !mmu_map(current->page_table, mapped, page, MAP_WRITE)) {
-            if (page)
-                page_free(page);
-            // Give back what this call has added so far.
-            while (mapped > PAGE_ROUND_UP(current->heap_end)) {
-                mapped -= PAGE_SIZE;
-                mmu_unmap(current->page_table, mapped);
-            }
-            return -ENOMEM;
-        }
-        mapped += PAGE_SIZE;
-    }
-    while (mapped > wanted) {
-        mapped -= PAGE_SIZE;
-        mmu_unmap(current->page_table, mapped);
-    }
-    current->heap_end = end;
-    return end;
 }
 
 // Ending
@@ -531,6 +495,15 @@ int process_set_group(int pid, int group)
             break;
         p->group = group ? group : p->pid;
         return 0;
+    }
+    return -ESRCH;
+}
+
+int process_get_group(int pid)
+{
+    for (struct process *p = first; p < processes + MAX_PROCESSES; p++) {
+        if (p->state != PROCESS_UNUSED && p->pid == (pid ? pid : current->pid))
+            return p->group;
     }
     return -ESRCH;
 }

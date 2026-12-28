@@ -30,7 +30,7 @@
 #define PAGE_KERNEL     (1u << 4) // the kernel may read and write
 #define PAGE_READ_ONLY  (1u << 9)
 #define PAGE_USER_READ  (2u << 4) // and the kernel may read and write
-#define PAGE_USER_WRITE (3u << 4)
+#define PAGE_USER_WRITE (3u << 4) // contains the bit of PAGE_USER_READ
 
 #define GPU_MEMORY_END 0x20000000u
 #define DEVICES_START  0x20000000u
@@ -116,25 +116,56 @@ void mmu_table_init(uint32_t *table)
     cache_flush(table, sizeof kernel_table);
 }
 
+static uint32_t program_page_flags(unsigned flags)
+{
+    uint32_t access = flags & MAP_WRITE ? PAGE_USER_WRITE
+                    : flags ? PAGE_USER_READ : PAGE_KERNEL;
+    return PAGE | PAGE_CACHED | access | (flags & MAP_EXECUTE ? 0 : PAGE_NO_EXECUTE);
+}
+
 bool mmu_map(uint32_t *table, uintptr_t address, void *page, unsigned flags)
 {
     uint32_t *entry = find_entry(table, address, true);
     if (!entry)
         return false;
-
-    set_entry(entry, (uintptr_t)page | PAGE | PAGE_CACHED
-                     | (flags & MAP_WRITE ? PAGE_USER_WRITE : PAGE_USER_READ)
-                     | (flags & MAP_EXECUTE ? 0 : PAGE_NO_EXECUTE));
+    set_entry(entry, (uintptr_t)page | program_page_flags(flags));
     return true;
 }
 
-void mmu_unmap(uint32_t *table, uintptr_t address)
+void mmu_unmap(uint32_t *table, uintptr_t start, uintptr_t end)
+{
+    for (uintptr_t address = start; address < end; address += PAGE_SIZE) {
+        uint32_t *entry = find_entry(table, address, false);
+        if (!entry || !*entry)
+            continue;
+        void *page = (void *)PAGE_ROUND_DOWN(*entry);
+        set_entry(entry, 0);
+        page_free(page);
+    }
+    cpu_forget_translations(); // before any program runs again
+}
+
+bool mmu_protect(uint32_t *table, uintptr_t address, unsigned flags)
 {
     uint32_t *entry = find_entry(table, address, false);
-    void *page = (void *)PAGE_ROUND_DOWN(*entry);
-    set_entry(entry, 0);
+    if (!entry || !*entry)
+        return false;
+    uintptr_t page = PAGE_ROUND_DOWN(*entry);
+    set_entry(entry, page | program_page_flags(flags));
     cpu_forget_translations();
-    page_free(page);
+    if (flags & MAP_EXECUTE) {
+        // What the program wrote there may still be in the data cache, and what was there
+        // before in the instruction cache.
+        cache_flush((void *)page, PAGE_SIZE);
+        cpu_forget_instructions();
+    }
+    return true;
+}
+
+void *mmu_page(const uint32_t *table, uintptr_t address)
+{
+    const uint32_t *entry = find_entry((uint32_t *)table, address, false);
+    return entry ? (void *)PAGE_ROUND_DOWN(*entry) : NULL;
 }
 
 void *mmu_find(const uint32_t *table, uintptr_t address, bool for_writing)
@@ -143,9 +174,8 @@ void *mmu_find(const uint32_t *table, uintptr_t address, bool for_writing)
         return NULL;
 
     uint32_t *entry = find_entry((uint32_t *)table, address, false);
-    if (!entry || !*entry)
-        return NULL;
-    if (for_writing && (*entry & PAGE_USER_WRITE) != PAGE_USER_WRITE)
+    uint32_t needed = for_writing ? PAGE_USER_WRITE : PAGE_USER_READ;
+    if (!entry || (*entry & needed) != needed)
         return NULL;
     return (void *)PAGE_ROUND_DOWN(*entry);
 }

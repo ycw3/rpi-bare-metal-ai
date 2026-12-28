@@ -151,6 +151,22 @@ static int seek(struct file *file, uint32_t position)
     return 0;
 }
 
+static int resize(struct file *file, uint32_t size)
+{
+    FIL *fat_file = &((struct open_file *)file->data)->file;
+    if (size > f_size(fat_file))
+        return error_number(fill_gap(fat_file, size));
+    FRESULT result = f_lseek(fat_file, size);
+    if (result == FR_OK)
+        result = f_truncate(fat_file);
+    return error_number(result);
+}
+
+static int sync(struct file *file)
+{
+    return error_number(f_sync(&((struct open_file *)file->data)->file));
+}
+
 static int open_file_info(struct file *file, struct file_info *info)
 {
     FIL *fat_file = &((struct open_file *)file->data)->file;
@@ -170,6 +186,8 @@ static const struct file_operations file_operations = {
     .write = write,
     .info = open_file_info,
     .seek = seek,
+    .resize = resize,
+    .sync = sync,
     .close = close_file,
 };
 
@@ -239,7 +257,9 @@ static int info(const char *path, struct file_info *info)
         info->type = found.fattrib & AM_DIR ? FILE_DIRECTORY : FILE_REGULAR;
         info->size = found.fsize;
     }
-    return error_number(result);
+    // Without a card, /sd is there but nothing is in it.
+    int error = error_number(result);
+    return error == -ENODEV ? -ENOENT : error;
 }
 
 static BYTE fatfs_mode(int flags)

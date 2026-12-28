@@ -40,6 +40,10 @@ struct file_operations {
     int (*seek)(struct file *file, uint32_t position);
     // Reads the next entry. Returns 1, or 0 if there are no more.
     int (*read_directory)(struct file *file, struct directory_entry *entry);
+    // Cuts off the end of the file, or adds zeros.
+    int (*resize)(struct file *file, uint32_t size);
+    // Makes sure that everything written so far survives turning off the power.
+    int (*sync)(struct file *file);
     void (*close)(struct file *file);
     bool is_terminal; // someone is typing, and reading what is written
 };
@@ -67,8 +71,8 @@ extern const struct filesystem ram_filesystem;
 extern const struct filesystem device_filesystem;
 extern const struct filesystem fat_filesystem;
 
-// Looks for an SD card with a FAT filesystem. Without one, using anything in /sd
-// fails with ENODEV.
+// Looks for an SD card with a FAT filesystem. Without one, /sd is there, but
+// can't be used.
 int fatfs_mount(void);
 
 // Prepares the root directory. Call this before using any files.
