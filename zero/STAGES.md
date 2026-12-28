@@ -1,7 +1,7 @@
 # From print to POSIX, in stages
 
-Each stage is one commit whose subject starts with "Stage N", and each one builds,
-runs and passes its tests. To see what a stage changed, find it with
+Each stage is one commit whose subject starts with "Stage N", and each one builds and
+runs. If a "Stage N fix" follows, use that one. To see what a stage changed, find it with
 `git log --oneline` and run `git show` on it. To run it, `git checkout` it.
 
 ## Stage 1: exceptions
