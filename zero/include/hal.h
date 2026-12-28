@@ -1,0 +1,30 @@
+// The hardware interface. Everything in kernel/ reaches the board through these
+// functions, so supporting another board means implementing this file again.
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+extern const char board_name[];
+
+// Serial port.
+void serial_init(void);
+void serial_putc(char c);
+int serial_try_getc(void); // next received byte, or -1 if there is none
+
+// Display. Each pixel is 0xFFRRGGBB.
+struct framebuffer {
+    uint32_t *pixels;
+    unsigned width;
+    unsigned height;
+    unsigned stride; // pixels from the start of one row to the next
+};
+bool framebuffer_init(struct framebuffer *fb); // false if there is no display
+
+// Status LED.
+void led_init(void);
+void led_set(bool on);
+
+// Time since power-on.
+uint64_t timer_us(void);
+void delay_us(uint32_t us);
