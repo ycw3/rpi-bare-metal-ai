@@ -1,4 +1,4 @@
-// Console on the PL011 UART: GPIO 14 (TX, header pin 8) and GPIO 15 (RX, header
+// Serial port on the PL011 UART: GPIO 14 (TX, header pin 8) and GPIO 15 (RX, header
 // pin 10), 115200 baud, 8 data bits, no parity, 1 stop bit.
 
 #include "board/gpio.h"
@@ -33,7 +33,7 @@
 // The divisor is clock / (16 * baud), stored in 1/64ths, rounded to nearest.
 #define DIVISOR_64THS ((UART_CLOCK_HZ * 4 + BAUD / 2) / BAUD)
 
-void console_init(void)
+void serial_init(void)
 {
     mmio_write(UART_CR, 0);
     while (mmio_read(UART_FR) & FR_BUSY)
@@ -58,21 +58,21 @@ void console_init(void)
     mmio_write(UART_CR, CR_UARTEN | CR_TXE | CR_RXE);
 }
 
-static void uart_send(char c)
+static void send(char c)
 {
     while (mmio_read(UART_FR) & FR_TXFF)
         ;
     mmio_write(UART_DR, (unsigned char)c);
 }
 
-void console_putc(char c)
+void serial_putc(char c)
 {
     if (c == '\n')
-        uart_send('\r'); // terminals need both to start a new line
-    uart_send(c);
+        send('\r'); // terminals need both to start a new line
+    send(c);
 }
 
-int console_try_getc(void)
+int serial_try_getc(void)
 {
     if (mmio_read(UART_FR) & FR_RXFE)
         return -1;

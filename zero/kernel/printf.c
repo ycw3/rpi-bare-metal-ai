@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "hal.h"
+#include "console.h"
 
 // Where formatted characters go: a buffer, or the console if buffer is NULL.
 struct output {

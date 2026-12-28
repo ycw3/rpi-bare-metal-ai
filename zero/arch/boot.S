@@ -11,6 +11,15 @@
 _start:
     cpsid   if, #0x13               // supervisor mode, IRQ and FIQ masked
 
+    // Turn on the instruction cache and branch prediction, which work without
+    // the MMU. Otherwise the CPU fetches every instruction from slow main memory.
+    mov     r0, #0
+    mcr     p15, 0, r0, c7, c5, 0   // empty both first: contents are undefined
+    mrc     p15, 0, r0, c1, c0, 0   // read the control register
+    orr     r0, r0, #(1 << 12)      // I: instruction cache
+    orr     r0, r0, #(1 << 11)      // Z: branch prediction
+    mcr     p15, 0, r0, c1, c0, 0
+
     ldr     sp, =__stack_top
 
     ldr     r0, =__bss_start        // both ends are 4-byte aligned (linker.ld)

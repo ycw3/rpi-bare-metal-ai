@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "console.h"
 #include "kprintf.h"
 
 static int checks, failures;
@@ -12,7 +13,7 @@ static int checks, failures;
 static char console[64];
 static size_t console_length;
 
-void console_putc(char c) // stands in for the UART driver
+void console_putc(char c) // stands in for the kernel's console
 {
     console[console_length++] = c;
 }

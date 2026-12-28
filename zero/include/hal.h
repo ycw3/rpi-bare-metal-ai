@@ -7,10 +7,19 @@
 
 extern const char board_name[];
 
-// Text console.
-void console_init(void);
-void console_putc(char c);
-int console_try_getc(void); // next received byte, or -1 if there is none
+// Serial port.
+void serial_init(void);
+void serial_putc(char c);
+int serial_try_getc(void); // next received byte, or -1 if there is none
+
+// Display. Each pixel is 0xFFRRGGBB.
+struct framebuffer {
+    uint32_t *pixels;
+    unsigned width;
+    unsigned height;
+    unsigned stride; // pixels from the start of one row to the next
+};
+bool framebuffer_init(struct framebuffer *fb); // false if there is no display
 
 // Status LED.
 void led_init(void);

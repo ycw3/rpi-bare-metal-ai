@@ -3,3 +3,9 @@ kernel=kernel.img
 
 # UART input clock in Hz. Must match UART_CLOCK_HZ in board/uart.c.
 init_uart_clock=48000000
+
+# Use the whole display, without the black border meant for old TVs.
+disable_overscan=1
+
+# Turn on HDMI even if the display was off when the Pi started.
+hdmi_force_hotplug=1

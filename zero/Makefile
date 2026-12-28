@@ -41,15 +41,17 @@ $(BUILD)/%.o: % Makefile
 # Loads the image at 0x8000 and starts it there, as the Pi's firmware does. The
 # usual "-kernel kernel.img" would treat it as Linux and load it at 0x10000.
 QEMUFLAGS := -M raspi0 -device loader,file=$(IMG),addr=0x8000,cpu-num=0 \
-             -display none -monitor none -serial stdio
+             -monitor none -serial stdio
+# The size of the pretend HDMI display.
+QEMUSCREEN := -global bcm2835-fb.xres=1280 -global bcm2835-fb.yres=720
 
 run: $(IMG)
-	@echo "Press Ctrl-C to quit."
-	$(QEMU) $(QEMUFLAGS)
+	@echo "Type here, not in the QEMU window. Press Ctrl-C to quit."
+	$(QEMU) $(QEMUFLAGS) $(QEMUSCREEN)
 
 debug: $(IMG)
 	@echo "Paused at the first instruction. Run 'make gdb' in another terminal."
-	$(QEMU) $(QEMUFLAGS) -s -S
+	$(QEMU) $(QEMUFLAGS) $(QEMUSCREEN) -s -S
 
 gdb: $(ELF)
 	$(GDB) $(ELF) -ex "target remote :1234"
