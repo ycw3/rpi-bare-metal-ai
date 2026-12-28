@@ -1,0 +1,101 @@
+# Bare-metal kernel for the Raspberry Pi Zero W. Run "make help" for targets.
+# Kept compatible with GNU Make 3.81, the version macOS ships.
+
+CROSS  ?= arm-none-eabi-
+QEMU   ?= qemu-system-arm
+PYTHON ?= python3
+HOSTCC ?= cc
+GDB    ?= $(shell command -v $(CROSS)gdb 2>/dev/null || echo gdb-multiarch)
+
+BUILD := build
+ELF   := $(BUILD)/kernel.elf
+IMG   := $(BUILD)/kernel.img
+
+# -mno-unaligned-access: with the MMU off, unaligned accesses fault on the real
+#   CPU. QEMU allows them, so tests would not catch it.
+# -mfloat-abi=soft: the floating-point unit is off until something enables it.
+# -fno-tree-loop-distribute-patterns: stops GCC from turning the loop inside
+#   memset() into a call to memset().
+CPUFLAGS := -mcpu=arm1176jzf-s -marm -mfloat-abi=soft -mno-unaligned-access
+CFLAGS   := $(CPUFLAGS) -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding \
+            -fno-tree-loop-distribute-patterns -I. -Iinclude -MMD -MP
+LDFLAGS  := $(CPUFLAGS) -nostdlib -static -T linker.ld -Wl,--build-id=none
+
+SOURCES := $(wildcard arch/*.S board/*.c kernel/*.c)
+OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES))
+
+.PHONY: all run debug gdb test test-boot test-printf disasm sdcard clean help
+
+all: $(IMG)
+
+$(IMG): $(ELF)
+	$(CROSS)objcopy -O binary $< $@
+
+$(ELF): $(OBJECTS) linker.ld
+	$(CROSS)gcc $(LDFLAGS) -o $@ $(OBJECTS) -lgcc
+
+$(BUILD)/%.o: % Makefile
+	@mkdir -p $(dir $@)
+	$(CROSS)gcc $(CFLAGS) -c $< -o $@
+
+# Loads the image at 0x8000 and starts it there, as the Pi's firmware does. The
+# usual "-kernel kernel.img" would treat it as Linux and load it at 0x10000.
+QEMUFLAGS := -M raspi0 -device loader,file=$(IMG),addr=0x8000,cpu-num=0 \
+             -display none -monitor none -serial stdio
+
+run: $(IMG)
+	@echo "Press Ctrl-C to quit."
+	$(QEMU) $(QEMUFLAGS)
+
+debug: $(IMG)
+	@echo "Paused at the first instruction. Run 'make gdb' in another terminal."
+	$(QEMU) $(QEMUFLAGS) -s -S
+
+gdb: $(ELF)
+	$(GDB) $(ELF) -ex "target remote :1234"
+
+test: test-printf test-boot
+
+test-boot: $(IMG)
+	$(PYTHON) tests/boot_test.py $(QEMU) $(QEMUFLAGS)
+
+# Runs on this computer, not the Pi: compares our printf with the C library's.
+test-printf:
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -std=gnu11 -Wall -Wextra -Iinclude -o $(BUILD)/printf_test \
+		tests/printf_test.c kernel/printf.c
+	$(BUILD)/printf_test
+
+disasm: $(ELF)
+	$(CROSS)objdump -d -S $< > $(BUILD)/kernel.asm
+	@echo "Wrote $(BUILD)/kernel.asm"
+
+# The Pi's own firmware, which loads kernel.img. It is closed source, so it is
+# downloaded rather than committed.
+FIRMWARE_TAG := 1.20260915
+FIRMWARE_URL := https://raw.githubusercontent.com/raspberrypi/firmware/$(FIRMWARE_TAG)/boot
+FIRMWARE     := $(addprefix $(BUILD)/firmware/,bootcode.bin start.elf fixup.dat)
+
+$(BUILD)/firmware/%:
+	@mkdir -p $(dir $@)
+	curl -fL --retry 3 -o $@.part $(FIRMWARE_URL)/$*
+	@mv $@.part $@
+
+sdcard: $(IMG) $(FIRMWARE)
+	@mkdir -p $(BUILD)/sdcard
+	cp $(IMG) $(FIRMWARE) sdcard/config.txt $(BUILD)/sdcard/
+	@echo "Copy everything in $(BUILD)/sdcard/ to a FAT32 SD card."
+
+clean:
+	rm -rf $(BUILD)
+
+help:
+	@echo "make          build build/kernel.img"
+	@echo "make run      run it in QEMU"
+	@echo "make test     run all tests"
+	@echo "make debug    run it in QEMU, paused, waiting for 'make gdb'"
+	@echo "make disasm   write the annotated assembly to build/kernel.asm"
+	@echo "make sdcard   collect the files for a real Pi in build/sdcard/"
+	@echo "make clean    delete build/"
+
+-include $(OBJECTS:.o=.d)
