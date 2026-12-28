@@ -25,23 +25,13 @@
 // The firmware returns the GPU's view of an address. This gives the CPU's.
 #define CPU_ADDRESS(gpu_address) ((gpu_address) & 0x3FFFFFFF)
 
-// Parts of a mailbox message (see mailbox.h), with one or two values.
-struct tag1 {
-    uint32_t id, size, status, value;
-};
-struct tag2 {
-    uint32_t id, size, status, values[2];
-};
-#define TAG1(id, value)          { id, 4, 0, value }
-#define TAG2(id, value0, value1) { id, 8, 0, { value0, value1 } }
-
 static void get_display_size(unsigned *width, unsigned *height)
 {
-    static volatile struct {
+    static volatile struct MAILBOX_MESSAGE {
         uint32_t size, result;
         struct tag2 display;
         uint32_t end;
-    } __attribute__((aligned(16))) message = {
+    } message = {
         .size = sizeof message,
         .display = TAG2(TAG_GET_DISPLAY_SIZE, 0, 0),
     };
@@ -62,14 +52,14 @@ bool framebuffer_init(struct framebuffer *fb)
 
     // Sent as one message, so the firmware applies all of it at once. It handles
     // the tags in order, so the settings come before the allocation.
-    struct message {
+    struct MAILBOX_MESSAGE message {
         uint32_t size, result;
         struct tag2 physical_size, virtual_size, virtual_offset;
         struct tag1 depth, pixel_order, alpha_mode;
         struct tag2 buffer; // in: alignment; out: address, size in bytes
         struct tag1 pitch;  // out: bytes per row
         uint32_t end;
-    } __attribute__((aligned(16)));
+    };
 
     static volatile struct message message;
     message = (struct message){

@@ -22,6 +22,9 @@ struct framebuffer {
 };
 bool framebuffer_init(struct framebuffer *fb); // false if there is no display
 
+// How much memory the CPU may use, starting at address 0. The GPU has the rest.
+uintptr_t memory_size(void);
+
 // Status LED.
 void led_init(void);
 void led_set(bool on);

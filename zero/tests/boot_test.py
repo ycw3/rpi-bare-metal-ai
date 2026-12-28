@@ -36,15 +36,16 @@ def load_font():
 
 
 class Machine:
-    def __init__(self, command, directory, width, height):
+    def __init__(self, command, width, height):
         self.width, self.height = width, height
         self.scale = max(1, height // 540)
         self.columns = width // (8 * self.scale)
         self.rows = height // (16 * self.scale)
-        self.screenshot_path = os.path.join(directory, "screen.ppm")
+        self.directory = tempfile.TemporaryDirectory()
+        self.screenshot_path = os.path.join(self.directory.name, "screen.ppm")
         self.output = bytearray()
 
-        socket_path = os.path.join(directory, "qmp")
+        socket_path = os.path.join(self.directory.name, "qmp")
         self.process = subprocess.Popen(
             command
             + ["-display", "none", "-qmp", f"unix:{socket_path},server=on,wait=off"]
@@ -165,6 +166,13 @@ class Machine:
     def stop(self):
         self.process.kill()
         self.process.wait()
+        self.directory.cleanup()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.stop()
 
 
 def test(machine, font):
@@ -181,7 +189,7 @@ def test(machine, font):
     # Every character, then a line that wraps, then one that exactly fits.
     start = len(machine.output)
     everything = "".join(chr(c) for c in range(ord(" "), ord("~") + 1))
-    everything = everything.replace("!", "")  # that one is for later
+    everything = everything.replace("!", "")  # that one crashes it
     machine.type(everything + "\r")
     machine.type("w" * (machine.columns + 5) + "\r")
     machine.type("f" * machine.columns + "\rping\r")
@@ -193,23 +201,33 @@ def test(machine, font):
     machine.wait_for("end", start)
     machine.check_screen(font, "scrolling")
 
-    start = len(machine.output)
-    machine.type("!")
-    machine.wait_for("*** Kernel crash: undefined instruction 0xe7f000f0\r\n", start)
-    machine.wait_for(re.compile(r"make where ADDR=0x0000\w{4}\r\n"), start)
-    machine.check_screen(font, "crash report")
+
+CRASHES = {
+    "!1": "undefined instruction 0xe7f000f0",
+    "!2": "tried to read address 0x00000000: nothing is mapped there",
+    "!3": re.compile(r"tried to write address 0x0000\w{4}: not allowed"),
+}
+
+
+def test_crashes(new_machine, font):
+    for keys, report in CRASHES.items():
+        with new_machine() as machine:
+            machine.wait_for("on purpose.\r\n")
+            machine.type(keys)
+            machine.wait_for("*** Kernel crash: ")
+            machine.wait_for(report)
+            machine.wait_for(re.compile(r"make where ADDR=0x0000\w{4}\r\n"))
+            machine.check_screen(font, f"crash report for {keys}")
 
 
 def main():
     font = load_font()
     for width, height in DISPLAY_SIZES:
         print(f"{width}x{height} display:")
-        with tempfile.TemporaryDirectory() as directory:
-            machine = Machine(sys.argv[1:], directory, width, height)
-            try:
-                test(machine, font)
-            finally:
-                machine.stop()
+        with Machine(sys.argv[1:], width, height) as machine:
+            test(machine, font)
+    print("crashes:")
+    test_crashes(lambda: Machine(sys.argv[1:], *DISPLAY_SIZES[1]), font)
     print("PASS: boot test")
 
 

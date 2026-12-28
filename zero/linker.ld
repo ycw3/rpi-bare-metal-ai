@@ -13,15 +13,22 @@ SECTIONS
 {
     . = 0x8000;
     __kernel_start = .;
+    __text_start = .;
 
     .text : {
         KEEP(*(.text.boot))
         *(.text .text.*)
     } :code
 
+    /* Permissions are per page, so code, constants and data each start a new one. */
+    . = ALIGN(4096);
+    __text_end = .;
+
     .rodata : { *(.rodata .rodata.*) } :code
 
     . = ALIGN(4096);
+    __rodata_end = .;
+
     .data : { *(.data .data.*) } :data
 
     .bss (NOLOAD) : ALIGN(4) {

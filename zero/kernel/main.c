@@ -1,8 +1,10 @@
 #include "arch/cpu.h"
+#include "arch/mmu.h"
 #include "arch/trap.h"
 #include "console.h"
 #include "hal.h"
 #include "kprintf.h"
+#include "pages.h"
 #include "screen.h"
 
 #define TICKS_PER_SECOND 100
@@ -11,10 +13,24 @@
 // Defined by linker.ld. Only their addresses mean anything.
 extern char __kernel_start[], __kernel_end[], __stack_bottom[], __stack_top[];
 
+void kernel_main(void);
+
+static void crash(char how)
+{
+    volatile uintptr_t address = how == '3' ? (uintptr_t)kernel_main : 0;
+
+    if (how == '1')
+        __builtin_trap(); // an instruction that is guaranteed to be undefined
+    else if (how == '2')
+        (void)*(volatile uint32_t *)address; // read through a null pointer
+    else if (how == '3')
+        *(volatile uint32_t *)address = 0; // overwrite the kernel's code
+}
+
 static void echo(char c)
 {
     if (c == '!')
-        __builtin_trap(); // an instruction that is guaranteed to be undefined
+        crash(console_getc());
     else if (c == '\r') // the Enter key
         kprintf("\n");
     else if (c == '\b' || c == 0x7F) // Backspace, depending on the terminal
@@ -52,9 +68,17 @@ void kernel_main(void)
                 screen.height, screen.columns, screen.rows);
     else
         kprintf("  screen  not available\n");
+
+    // If anything about the memory map is wrong, the kernel freezes right here.
+    uintptr_t ram_end = memory_size();
+    kprintf("  memory  %lu MB\n", (unsigned long)(ram_end >> 20));
+    mmu_init(ram_end);
+    pages_init((uintptr_t)__kernel_end, ram_end);
+    kprintf("  mmu     on, %u pages available\n", (unsigned)pages_available());
+
     kprintf("  uptime  %llu us\n", (unsigned long long)timer_us());
     kprintf("Ready. Text typed over the serial port appears here.\n");
-    kprintf("Type ! to crash on purpose.\n");
+    kprintf("Type !1, !2 or !3 to crash on purpose.\n");
 
     console_init();
     timer_every(1000000 / TICKS_PER_SECOND, tick);

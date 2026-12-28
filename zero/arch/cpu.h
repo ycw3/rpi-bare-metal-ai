@@ -10,6 +10,13 @@ static inline void cpu_dmb(void)
     __asm__ volatile("mcr p15, 0, %0, c7, c10, 5" : : "r"(0) : "memory");
 }
 
+// Data synchronization barrier: stronger than cpu_dmb(). Nothing at all runs until
+// every earlier memory access, including cache operations, has finished.
+static inline void cpu_dsb(void)
+{
+    __asm__ volatile("mcr p15, 0, %0, c7, c10, 4" : : "r"(0) : "memory");
+}
+
 // Main ID register: identifies the CPU model. An ARM1176 reads 0x41_fb76_.
 static inline uint32_t cpu_id(void)
 {
@@ -72,3 +79,6 @@ static inline void cpu_interrupts_allow(void)
 // blocked, which avoids a trap: if you check for work, find none, and an interrupt
 // arrives before you fall asleep, you wake up straight away.
 void cpu_wait_for_interrupt(void);
+
+// Turns on the MMU, using this translation table, and the data cache.
+void mmu_enable(uint32_t *table);

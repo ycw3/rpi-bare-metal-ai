@@ -17,8 +17,7 @@
 #define TIMEOUT_US       1000000
 
 // The GPU sees our memory at this offset (the view that shares its L2 cache with
-// the CPU). Once the CPU's own data cache is on, messages will also need to be
-// flushed from it before sending.
+// the CPU).
 #define GPU_VIEW_OF_RAM 0x40000000u
 
 static bool wait_until_clear(uint32_t status_register, uint32_t flag)
@@ -36,6 +35,7 @@ bool mailbox_call(volatile uint32_t *message)
     // The low 4 bits of the address are always 0, so they carry the channel.
     uint32_t request = GPU_VIEW_OF_RAM | (uint32_t)message | PROPERTY_CHANNEL;
 
+    cache_flush(message, message[0]); // so the GPU sees what we wrote
     if (!wait_until_clear(MAILBOX_WRITE_STA, STATUS_FULL))
         return false;
     mmio_write(MAILBOX_WRITE, request);
@@ -45,5 +45,6 @@ bool mailbox_call(volatile uint32_t *message)
             return false;
     } while (mmio_read(MAILBOX_READ) != request);
 
+    cache_flush(message, message[0]); // so we see what the GPU wrote
     return message[1] == RESULT_OK;
 }

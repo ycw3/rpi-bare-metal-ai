@@ -14,16 +14,18 @@ IMG   := $(BUILD)/kernel.img
 # -mno-unaligned-access: with the MMU off, unaligned accesses fault on the real
 #   CPU. QEMU allows them, so tests would not catch it.
 # -mfloat-abi=soft: the floating-point unit is off until something enables it.
+# -fno-strict-aliasing: lets the kernel look at the same memory as different types,
+#   which it does all the time.
 # -fno-tree-loop-distribute-patterns: stops GCC from turning the loop inside
 #   memset() into a call to memset().
 CPUFLAGS := -mcpu=arm1176jzf-s -marm -mfloat-abi=soft -mno-unaligned-access
 # The assembler files are run through the C preprocessor too, so they can share
 # headers with the C code.
 CFLAGS   := $(CPUFLAGS) -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding \
-            -fno-tree-loop-distribute-patterns -I. -Iinclude -MMD -MP
+            -fno-strict-aliasing -fno-tree-loop-distribute-patterns -I. -Iinclude -MMD -MP
 LDFLAGS  := $(CPUFLAGS) -nostdlib -static -T linker.ld -Wl,--build-id=none
 
-SOURCES := $(wildcard arch/*.S board/*.c kernel/*.c)
+SOURCES := $(wildcard arch/*.S arch/*.c board/*.c kernel/*.c)
 OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES))
 
 .PHONY: all run debug gdb test test-boot test-printf disasm sdcard docs where clean help

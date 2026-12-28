@@ -3,9 +3,25 @@
 
 #include "kstring.h"
 
+#include <stdbool.h>
+#include <stdint.h>
+
+// Copying four bytes at a time is much faster, but the CPU can only do that at
+// addresses that are a multiple of four.
+static bool word_aligned(const void *pointer)
+{
+    return (uintptr_t)pointer % sizeof(uint32_t) == 0;
+}
+
 void *memset(void *dest, int value, size_t count)
 {
     unsigned char *d = dest;
+
+    if (word_aligned(d)) {
+        uint32_t word = (unsigned char)value * 0x01010101u;
+        for (; count >= sizeof word; count -= sizeof word, d += sizeof word)
+            *(uint32_t *)d = word;
+    }
     while (count--)
         *d++ = (unsigned char)value;
     return dest;
@@ -15,6 +31,14 @@ void *memcpy(void *dest, const void *src, size_t count)
 {
     unsigned char *d = dest;
     const unsigned char *s = src;
+
+    if (word_aligned(d) && word_aligned(s)) {
+        for (; count >= sizeof(uint32_t); count -= sizeof(uint32_t)) {
+            *(uint32_t *)d = *(const uint32_t *)s;
+            d += sizeof(uint32_t);
+            s += sizeof(uint32_t);
+        }
+    }
     while (count--)
         *d++ = *s++;
     return dest;

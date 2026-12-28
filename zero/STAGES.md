@@ -40,3 +40,31 @@ otherwise a key could arrive just after the check and just before the sleep.
 
 **Try it.** In `make run`, look at how much CPU QEMU uses, compared with the version
 before this one.
+
+The commit after it ("Stage 2 fix") matters only on the real chip, whose sleep
+instruction needs special care.
+
+## Stage 3: memory
+
+**What it adds.** The MMU and the data cache are on, each area of memory has its own
+permissions, and there is a way to get memory while the kernel runs.
+
+**Read it in this order**
+
+1. `arch/mmu.h`: the memory map, in a comment.
+2. `arch/mmu.c`: how that map becomes a table the CPU understands.
+3. `arch/cpu.S`, `mmu_enable`: turning it on.
+4. `kernel/pages.c`: handing out memory, 4 KB at a time.
+5. `arch/cache.h`, then how `board/mailbox.c` uses it.
+
+**The idea to take away.** Every address the CPU uses now goes through a table. For
+the kernel, that table changes nothing about where things are, only what is allowed.
+In the next stage, each program gets a table of its own.
+
+**Try it.** `!2` reads through a null pointer and `!3` overwrites the kernel's code.
+Before this stage, neither was caught.
+
+**On the real Pi.** This is the stage where QEMU is the least help. It has no caches,
+so it can't show a missing flush, and it is less strict about how the MMU is turned
+on. If the kernel freezes after printing the `memory` line, the problem is in
+`mmu_init()`.
