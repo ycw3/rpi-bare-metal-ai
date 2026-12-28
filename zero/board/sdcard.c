@@ -91,16 +91,6 @@ static void emmc_write(uint32_t address, uint32_t value)
         delay_us(10);
 }
 
-static bool wait_for(uint32_t address, uint32_t mask, uint32_t expected)
-{
-    uint64_t start = timer_us();
-    while ((mmio_read(address) & mask) != expected) {
-        if (timer_us() - start > TIMEOUT_US)
-            return false;
-    }
-    return true;
-}
-
 // Waits for an event and clears it. Returns false for an error or if it takes too
 // long.
 static bool wait_for_event(uint32_t event)
@@ -121,7 +111,7 @@ static void recover(void)
 {
     uint32_t reset = CONTROL_RESET_COMMAND | CONTROL_RESET_DATA;
     emmc_write(EMMC_CONTROL_1, mmio_read(EMMC_CONTROL_1) | reset);
-    wait_for(EMMC_CONTROL_1, reset, 0);
+    mmio_wait(EMMC_CONTROL_1, reset, 0, TIMEOUT_US);
     emmc_write(EMMC_EVENTS, 0xFFFFFFFF);
 }
 
@@ -131,7 +121,7 @@ static bool send_command(uint32_t command, uint32_t argument)
     if ((command & WITH_DATA) || (command & RESPONSE_48_BUSY) == RESPONSE_48_BUSY)
         busy |= STATUS_DATA_BUSY;
 
-    if (wait_for(EMMC_STATUS, busy, 0)) {
+    if (mmio_wait(EMMC_STATUS, busy, 0, TIMEOUT_US)) {
         emmc_write(EMMC_EVENTS, 0xFFFFFFFF);
         emmc_write(EMMC_ARGUMENT, argument);
         emmc_write(EMMC_COMMAND, command);
@@ -195,7 +185,7 @@ static bool set_clock(uint32_t target_hz)
 
     control |= (divider & 0xFF) << 8 | (divider >> 8 & 3) << 6 | CONTROL_CLOCK_ON;
     emmc_write(EMMC_CONTROL_1, control);
-    if (!wait_for(EMMC_CONTROL_1, CONTROL_CLOCK_STABLE, CONTROL_CLOCK_STABLE))
+    if (!mmio_wait(EMMC_CONTROL_1, CONTROL_CLOCK_STABLE, CONTROL_CLOCK_STABLE, TIMEOUT_US))
         return false;
     delay_us(2000);
 
@@ -219,7 +209,7 @@ static bool reset_controller(void)
     turn_on_power();
     slow_clock = true;
     emmc_write(EMMC_CONTROL_1, CONTROL_RESET_ALL);
-    if (!wait_for(EMMC_CONTROL_1, CONTROL_RESET_ALL, 0))
+    if (!mmio_wait(EMMC_CONTROL_1, CONTROL_RESET_ALL, 0, TIMEOUT_US))
         return false;
     emmc_write(EMMC_CONTROL_2, 0);
     emmc_write(EMMC_CONTROL_1, CONTROL_DATA_TIMEOUT);

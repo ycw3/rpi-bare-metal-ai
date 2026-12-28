@@ -3,12 +3,14 @@
 #include "arch/trap.h"
 #include "file.h"
 #include "hal.h"
+#include "keyboard.h"
 #include "kprintf.h"
 #include "pages.h"
 #include "panic.h"
 #include "process.h"
 #include "screen.h"
 #include "tty.h"
+#include "usb.h"
 
 #define TICKS_PER_SECOND 100
 #define TICKS_PER_BLINK  (TICKS_PER_SECOND / 2)
@@ -27,6 +29,7 @@ static void tick(void)
     if (ticks % TICKS_PER_BLINK == 0)
         led_set(ticks / TICKS_PER_BLINK % 2);
     process_tick();
+    keyboard_tick();
 }
 
 void kernel_main(void)
@@ -63,6 +66,8 @@ void kernel_main(void)
     else
         kprintf("  sd card mounted at /sd\n");
 
+    usb_init();
+
     kprintf("  uptime  %llu us\n", (unsigned long long)timer_us());
 
     files_init();
@@ -71,6 +76,7 @@ void kernel_main(void)
     if (pid < 0)
         panic("could not start /bin/init: error %d", -pid);
 
+    usb_start_watching();
     tty_init();
     timer_every(1000000 / TICKS_PER_SECOND, tick);
     process_run();

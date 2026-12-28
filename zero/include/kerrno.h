@@ -10,7 +10,7 @@
 #define ENOEXEC      8  // not a program
 #define EBADF        9  // not an open file, or not open for this
 #define ECHILD       10 // no such child process
-#define EAGAIN       11 // too many processes
+#define EAGAIN       11 // not now: too many processes, or no answer yet
 #define ENOMEM       12 // out of memory
 #define EACCES       13 // not allowed
 #define EFAULT       14 // bad address
@@ -33,3 +33,4 @@
 #define ENOSYS       88 // no such system call
 #define ENOTEMPTY    90 // directory not empty
 #define ENAMETOOLONG 91 // name too long
+#define ETIMEDOUT    116 // took too long

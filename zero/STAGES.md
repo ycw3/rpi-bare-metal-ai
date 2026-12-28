@@ -192,6 +192,32 @@ interface between the two is what POSIX describes.
 program from the card without rebuilding the kernel, copy its `.elf` file from
 `build/user/` to a `bin` directory on the card, without the `.elf` at the end.
 
+## Stage 9: a USB keyboard
+
+**What it adds.** You can type on a keyboard that is plugged into the Pi, directly or
+through a hub, and plug it in and out at any time.
+
+**Read it in this order**
+
+1. `kernel/keyboard.c`: from "these keys are down" to characters.
+2. `find_keyboard()` in `kernel/usb.c`: how a computer finds out what was just plugged
+   in. All it knows at first is that there is something at address 0.
+3. `usb_control()` and `usb_poll()` in `board/usb_controller.c`: the two ways of talking
+   to a device.
+4. `watch()` in `kernel/usb.c`, and `process_start_kernel()`: a part of the kernel that
+   runs as a process, because it spends its time waiting.
+
+**The idea to take away.** USB devices never speak unless they are asked. When you press
+a key, nothing happens until the kernel's next question, up to a hundredth of a second
+later.
+
+**Try it.** Hold a key and look for `REPEAT_DELAY`. Or change the layout: the tables in
+`kernel/keyboard.c` are for American keyboards.
+
+**On the real Pi.** All of this runs at the two slower speeds of USB. A keyboard needs no
+more, and it avoids a special protocol for slow devices behind fast hubs, which QEMU
+can't test.
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:
@@ -207,5 +233,5 @@ This is a useful part of POSIX, not all of it. The larger gaps:
 | Hard and symbolic links | FAT doesn't have them either |
 | Floating-point hardware | Fractions work, but slowly |
 
-And two things that aren't about POSIX: a USB keyboard driver, so that the Pi works
-without a serial cable, and copying memory only when it's written to after a `fork`.
+And one thing that isn't about POSIX: copying memory only when it's written to after a
+`fork`.

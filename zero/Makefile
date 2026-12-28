@@ -60,17 +60,19 @@ $(CARD): $(BUILD)/make_card $(CARD_FILES)
 # usual "-kernel kernel.img" would treat it as Linux and load it at 0x10000.
 QEMUFLAGS := -M raspi0 -device loader,file=$(IMG),addr=0x8000,cpu-num=0 \
              -monitor none -serial stdio
+# A USB keyboard, which is what you type on when the window with the screen is active.
+QEMUUSB    := -device usb-kbd,usb_version=1
 # The size of the pretend HDMI display.
 QEMUSCREEN := -global bcm2835-fb.xres=1280 -global bcm2835-fb.yres=720
 QEMUCARD   := -drive file=$(CARD),if=sd,format=raw
 
 run: $(IMG) $(CARD)
-	@echo "Type here, not in the QEMU window. Press Ctrl-C to quit."
-	$(QEMU) $(QEMUFLAGS) $(QEMUSCREEN) $(QEMUCARD)
+	@echo "Type here or in the QEMU window. Press Ctrl-C here to quit."
+	$(QEMU) $(QEMUFLAGS) $(QEMUSCREEN) $(QEMUUSB) $(QEMUCARD)
 
 debug: $(IMG) $(CARD)
 	@echo "Paused at the first instruction. Run 'make gdb' in another terminal."
-	$(QEMU) $(QEMUFLAGS) $(QEMUSCREEN) $(QEMUCARD) -s -S
+	$(QEMU) $(QEMUFLAGS) $(QEMUSCREEN) $(QEMUUSB) $(QEMUCARD) -s -S
 
 gdb: $(ELF)
 	$(GDB) $(ELF) -ex "target remote :1234"

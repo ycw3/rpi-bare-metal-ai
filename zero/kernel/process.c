@@ -262,6 +262,7 @@ int process_start_first(const char *path)
     first->files[0] = first->files[1] = first->files[2] = console;
 
     first->pid = first->group = ++last_pid;
+    first->is_protected = true; // it takes care of all the others
     first->page_table = table;
     first->heap_start = first->heap_end = heap;
     kstrlcpy(first->name, last_part(path), sizeof first->name);
@@ -269,6 +270,28 @@ int process_start_first(const char *path)
     prepare_kernel_stack(first, &frame);
     first->state = PROCESS_READY;
     return first->pid;
+}
+
+void process_start_kernel(const char *name, void (*function)(void))
+{
+    struct process *p = find_unused();
+    if (!p)
+        panic("no room for the kernel process %s", name);
+
+    size_t slot = p - processes;
+    if (!p->page_table)
+        p->page_table = page_tables[slot];
+    mmu_table_init(p->page_table); // only the kernel's part
+    p->pid = p->group = ++last_pid;
+    p->is_protected = true;
+    kstrlcpy(p->name, name, sizeof p->name);
+
+    // cpu_switch_stack() returns to whatever is in lr, so that can just as well be the
+    // start of a function.
+    struct trap_frame unused = { 0 };
+    prepare_kernel_stack(p, &unused);
+    p->kernel_sp[SWITCH_REGISTERS - 1] = (uintptr_t)function;
+    p->state = PROCESS_READY;
 }
 
 int process_fork(const struct trap_frame *frame)
@@ -290,6 +313,7 @@ int process_fork(const struct trap_frame *frame)
     child->pid = ++last_pid;
     child->parent = current;
     child->page_table = table;
+    child->is_protected = false;
     for (int fd = 0; fd < MAX_FDS; fd++) {
         if (child->files[fd])
             file_share(child->files[fd]);
@@ -440,7 +464,7 @@ int process_signal(int pid, int signal)
         if (pid > 0 ? p->pid != pid : p->group != -pid)
             continue;
         found = true;
-        if (signal == 0 || p == first) // 0 only asks whether the process exists
+        if (signal == 0 || p->is_protected) // 0 only asks whether the process exists
             continue;
         if (signal != SIGKILL && (p->ignored_signals & (1u << signal)))
             continue;
@@ -522,4 +546,12 @@ int process_sleep_until(uint64_t time_us)
     }
     cpu_interrupts_restore(before);
     return error;
+}
+
+void process_sleep_ms(uint32_t milliseconds)
+{
+    if (current == &processes[0])
+        delay_us(milliseconds * 1000);
+    else
+        process_sleep_until(timer_us() + milliseconds * 1000ull);
 }

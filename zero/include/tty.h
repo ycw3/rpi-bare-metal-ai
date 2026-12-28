@@ -5,6 +5,9 @@
 
 void tty_init(void);
 
+// Adds a character that the user typed. May be called from an interrupt.
+void tty_key_typed(char c);
+
 // Reads one line, or as much of it as fits. The rest is returned by the next call.
 // Waits until the user presses Enter, showing what they type and letting them
 // correct it with Backspace. Returns 0, meaning "end of file", for Ctrl-D on an

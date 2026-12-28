@@ -23,6 +23,20 @@ DISPLAY_SIZES = [(640, 480), (1280, 720), (1920, 1080)]
 CURSOR = "\u2588"
 PROMPT = "/$ "
 
+# What QEMU calls the keys, where that is not just the character.
+PLAIN_KEYS = {
+    "\r": "ret", "\t": "tab", "\x7f": "backspace", " ": "spc", "-": "minus",
+    "=": "equal", "[": "bracket_left", "]": "bracket_right", "\\": "backslash",
+    ";": "semicolon", "'": "apostrophe", "`": "grave_accent", ",": "comma", ".": "dot",
+    "/": "slash", "\N{UPWARDS WHITE ARROW FROM BAR}": "caps_lock",
+}  # fmt: skip
+SHIFTED_KEYS = {
+    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8",
+    "(": "9", ")": "0", "_": "minus", "+": "equal", "{": "bracket_left",
+    "}": "bracket_right", "|": "backslash", ":": "semicolon", '"': "apostrophe",
+    "~": "grave_accent", "<": "comma", ">": "dot", "?": "slash",
+}  # fmt: skip
+
 
 def load_font():
     """Returns {tuple of 16 row bytes: character}, plus the blank cursor."""
@@ -39,8 +53,9 @@ def load_font():
 
 
 class Machine:
-    def __init__(self, name, command, width=1280, height=720, card=None):
-        """card is an SD card image, which the kernel may change."""
+    def __init__(self, name, command, width=1280, height=720, card=None, usb=()):
+        """card is an SD card image, which the kernel may change. usb is a list of
+        devices, as QEMU's -device option describes them."""
         self.name = name
         self.width, self.height = width, height
         self.scale = max(1, height // 540)
@@ -57,7 +72,8 @@ class Machine:
             + ["-display", "none", "-qmp", f"unix:{socket_path},server=on,wait=off"]
             + ["-global", f"bcm2835-fb.xres={width}"]
             + ["-global", f"bcm2835-fb.yres={height}"]
-            + (["-drive", f"file={card},if=sd,format=raw"] if card else []),
+            + (["-drive", f"file={card},if=sd,format=raw"] if card else [])
+            + [argument for device in usb for argument in ("-device", device)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         )
@@ -92,6 +108,24 @@ class Machine:
     def type(self, text):
         self.process.stdin.write(text.encode())
         self.process.stdin.flush()
+
+    def press(self, text, hold_ms=30):
+        """Type on the USB keyboard. A few characters stand for special keys."""
+        for c in text:
+            if c in SHIFTED_KEYS:
+                keys = ["shift", SHIFTED_KEYS[c]]
+            elif c.isupper():
+                keys = ["shift", c.lower()]
+            elif "\x01" <= c <= "\x1a" and c not in "\t\r":
+                keys = ["ctrl", chr(ord(c) + 0x60)]
+            else:
+                keys = [PLAIN_KEYS.get(c, c)]
+            self.command(
+                "send-key",
+                keys=[{"type": "qcode", "data": key} for key in keys],
+                **{"hold-time": hold_ms},
+            )
+            time.sleep(hold_ms / 1000 + 0.025)  # QEMU's keyboard has only a small buffer
 
     def wait_for(self, expected):
         """Read serial output until `expected`, a string or a compiled regular
@@ -340,6 +374,7 @@ def test_processes(machine, font):
 
     machine.type("sleep 1000 &\r")
     pid = machine.wait_for(re.compile(r"\[(\d+)\]\r\n"))[1].decode()
+    time.sleep(0.3)  # until then, it may still be a copy of the shell
     machine.type("ps\r")
     machine.wait_for(re.compile(rf" {pid} +\d+ +{pid} (waiting|running) +sleep\r\n"))
     # That can be the next prompt or the one after it.
@@ -434,6 +469,80 @@ notes.txt has 23 bytes
     machine.passed("files in memory")
 
 
+CAPS_LOCK = "\N{UPWARDS WHITE ARROW FROM BAR}"
+
+
+def test_keyboard(machine, font):
+    machine.wait_for(re.compile(r"usb     keyboard connected \(\w+:\w+, \w+ speed\)\r\n"))
+    machine.wait_for(PROMPT)
+    machine.press("echo 'Hello, USB!' | wc\r")
+    machine.wait_for("      1       2      12\r\n" + PROMPT)
+
+    machine.press("cat\r")
+    machine.wait_for("cat\r\n")
+    everything = "".join(chr(c) for c in range(ord(" "), ord("~") + 1))
+    machine.press(everything + "\r")
+    machine.wait_for(f"{everything}\r\n{everything}\r\n")
+    machine.press("abd\x7fc" + CAPS_LOCK + "abc1" + CAPS_LOCK + "c\r")
+    machine.wait_for("\r\nabcABC1c\r\n")
+    machine.passed("every character")
+
+    machine.press("x", hold_ms=1000)
+    machine.press("\r")
+    count = len(machine.wait_for(re.compile(r"\r\n(x+)\r\n"))[1])
+    assert 5 <= count <= 40, count
+    machine.passed("holding a key")
+
+    machine.press("\x03")
+    machine.wait_for("^C\r\n" + PROMPT)
+    machine.passed("Ctrl-C")
+
+
+def test_plugging(machine, font):
+    machine.wait_for("usb     nothing is plugged in\r\n")
+    machine.wait_for(PROMPT)
+    for port, name in ("1", "first"), ("1", "second"):
+        machine.command("device_add", driver="usb-kbd", id=name, port=port, usb_version=1)
+        machine.wait_for("[kernel] usb     keyboard connected")
+        machine.press(f"echo {name}\r")
+        machine.wait_for(f"echo {name}\r\n{name}\r\n" + PROMPT)
+        machine.command("device_del", id=name)
+        machine.wait_for("[kernel] usb     keyboard disconnected")
+    machine.passed("in and out again")
+
+    machine.command("device_add", driver="usb-hub", id="hub", port="1")
+    machine.wait_for("[kernel] usb     hub with 8 ports")
+    machine.command("device_add", driver="usb-kbd", id="third", port="1.4", usb_version=1)
+    machine.wait_for("[kernel] usb     keyboard connected")
+    machine.press("echo third\r")
+    machine.wait_for("echo third\r\nthird\r\n" + PROMPT)
+    machine.command("device_del", id="third")
+    machine.wait_for("[kernel] usb     keyboard disconnected")
+    machine.command("device_add", driver="usb-kbd", id="fourth", port="1.2", usb_version=1)
+    machine.wait_for("[kernel] usb     keyboard connected")
+    machine.press("ps\r")
+    machine.wait_for(re.compile(r" 2 +0 +2 \w+ +usb\r\n"))
+    machine.wait_for(PROMPT)
+    machine.passed("behind a hub")
+
+    # The process that watches for changes can't be stopped.
+    run_command(machine, "kill 2", "")
+    machine.type("ps\r")
+    machine.wait_for(re.compile(r" 2 +0 +2 \w+ +usb\r\n"))
+    machine.passed("kernel processes can't be stopped")
+
+
+USB_SETUPS = {
+    "USB keyboard": ["usb-kbd,port=1,usb_version=1"],
+    "USB keyboard at high speed": ["usb-kbd,port=1"],
+    "USB keyboard behind two hubs": [
+        "usb-hub,port=1",
+        "usb-hub,port=1.2",
+        "usb-mouse,port=1.1,usb_version=1",
+        "usb-kbd,port=1.2.4,usb_version=1",
+    ],
+}
+
 KERNEL_CRASHES = {
     "1": "undefined instruction 0xe7f000f0",
     "2": "tried to read address 0x00000000: nothing is mapped there",
@@ -486,6 +595,11 @@ def main():
         tests.append(pool.submit(run, test_processes, "processes"))
         tests.append(pool.submit(run, test_files, "files"))
         tests.append(pool.submit(run, test_fuzz, "fuzz"))
+        tests.append(pool.submit(run, test_plugging, "plugging in"))
+        tests += [
+            pool.submit(run, test_keyboard, name, 1280, 720, None, devices)
+            for name, devices in USB_SETUPS.items()
+        ]
         tests.append(pool.submit(test_with_card, new_machine, build, font))
         tests.append(pool.submit(test_card, new_machine, build))
         for test in tests:

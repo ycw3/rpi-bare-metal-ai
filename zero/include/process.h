@@ -30,6 +30,7 @@ struct process {
 
     const void *waiting_for; // see process_wait()
 
+    bool is_protected;        // signals don't end it
     int stopped_by;           // the signal that is going to end it, or 0
     uint32_t ignored_signals; // one bit for each
     int wait_status;          // once it has ended: why, in the format of waitpid()
@@ -61,6 +62,10 @@ int arguments_end_list(struct arguments *arguments); // adds the NULL
 // Starts the first process, which becomes the ancestor of all others. Its input and
 // output are the console.
 int process_start_first(const char *path);
+
+// Starts a process that runs a function in the kernel, which must never return. It has
+// no program and can't be stopped.
+void process_start_kernel(const char *name, void (*function)(void));
 
 // Runs all processes. Whatever called this becomes the idle process.
 _Noreturn void process_run(void);
@@ -122,3 +127,7 @@ void process_before_resuming(void);
 
 // Waits until timer_us() reaches this time.
 int process_sleep_until(uint64_t time_us);
+
+// The same for a number of milliseconds. This one also works while the kernel starts,
+// when there is no other process to switch to.
+void process_sleep_ms(uint32_t milliseconds);

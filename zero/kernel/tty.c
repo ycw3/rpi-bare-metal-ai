@@ -30,9 +30,9 @@ static bool busy; // a process is in the middle of tty_read()
 
 static int foreground;
 
-// Runs inside the interrupt. It must not print: the interrupt may have arrived in
-// the middle of another print.
-static void add_key(char c)
+// Usually runs inside an interrupt. It must not print: the interrupt may have arrived
+// in the middle of another print.
+void tty_key_typed(char c)
 {
     if (c == KEY_CTRL_C && process_signal(-foreground, SIGINT) > 0)
         return;
@@ -43,7 +43,7 @@ static void add_key(char c)
 
 void tty_init(void)
 {
-    serial_on_input(add_key);
+    serial_on_input(tty_key_typed);
 }
 
 void tty_set_foreground(int group)

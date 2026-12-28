@@ -6,6 +6,10 @@
 
 #include "arch/cache.h"
 
+// The GPU, and devices that use memory by themselves, see it at this offset. (It's the
+// view that shares the GPU's L2 cache with the CPU.)
+#define GPU_VIEW_OF_RAM 0x40000000u
+
 // Sends a "property" message and waits for the firmware to write its answer over
 // it. Returns false if the firmware reports an error or doesn't answer.
 //
