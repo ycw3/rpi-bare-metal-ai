@@ -8,7 +8,6 @@
 #include "kerrno.h"
 #include "pages.h"
 #include "process.h"
-#include "signals.h"
 
 // Each pipe takes up two pages: one for this, and one for the data. The data wraps around
 // from the end of the page to its start.
@@ -32,7 +31,7 @@ static int pipe_read(struct file *file, void *buffer, size_t size)
         if (file->flags & O_NONBLOCK)
             return -EAGAIN;
         if (!process_wait(pipe))
-            return -EINTR;
+            return -ERESTART;
     }
 
     if (size > pipe->count)
@@ -59,7 +58,7 @@ static int pipe_write(struct file *file, const void *buffer, size_t size)
             if (file->flags & O_NONBLOCK)
                 return done ? (int)done : -EAGAIN;
             if (!process_wait(pipe))
-                return done ? (int)done : -EINTR;
+                return done ? (int)done : -ERESTART;
             continue; // the reader may be gone now
         }
         while (done < size && pipe->count < PIPE_SIZE) {

@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "arch/trap.h"
 #include "file.h"
 
 // file_calls.c
@@ -49,9 +50,24 @@ int sys_mmap2(uintptr_t address, size_t size, unsigned protection, int flags, in
 int sys_munmap(uintptr_t address, size_t size);
 int sys_mprotect(uintptr_t address, size_t size, unsigned protection);
 
+// signals.c
+void sys_sigreturn(struct trap_frame *frame);
+int sys_rt_sigaction(int signal, uintptr_t new, uintptr_t old, size_t set_size);
+int sys_rt_sigprocmask(int how, uintptr_t new, uintptr_t old, size_t set_size);
+int sys_rt_sigpending(uintptr_t result, size_t set_size);
+int sys_rt_sigsuspend(uintptr_t set, size_t set_size);
+int sys_rt_sigtimedwait(uintptr_t set, uintptr_t info, uintptr_t time, size_t set_size);
+int sys_pause(void);
+
 // time_calls.c
+
+// Reads a struct time32 that says for how long to wait, and turns it into the time when
+// that is over.
+int get_end_time(uintptr_t address, uint64_t *end);
 int sys_clock_gettime64(int clock, uintptr_t result);
 int sys_clock_getres(int clock, uintptr_t result);
-int sys_nanosleep(uintptr_t request);
-int sys_clock_nanosleep(int clock, int flags, uintptr_t request);
-int sys_clock_nanosleep_time64(int clock, int flags, uintptr_t request);
+int sys_nanosleep(uintptr_t request, uintptr_t remaining);
+int sys_clock_nanosleep(int clock, int flags, uintptr_t request, uintptr_t remaining);
+int sys_clock_nanosleep_time64(int clock, int flags, uintptr_t request, uintptr_t remaining);
+int sys_setitimer(int kind, uintptr_t new, uintptr_t old);
+int sys_getitimer(int kind, uintptr_t result);

@@ -124,12 +124,56 @@ struct system_name {
 
 #define CLONE_THREAD 0x10000 // for clone(): a thread, not a process
 
+// For sigaction(). SIG_DFL and SIG_IGN can take the place of a function.
 struct signal_action {
-    uint32_t handler; // SIG_DFL, SIG_IGN or a function in the program
+    uint32_t handler; // the function in the program
     uint32_t flags;
-    uint32_t restorer; // what the handler returns to
-    uint64_t mask __attribute__((packed)); // which other signals have to wait
+    uint32_t restorer; // what it returns to
+    uint64_t mask __attribute__((packed)); // which other signals have to wait meanwhile
 };
+
+#define SIG_DFL 0 // the usual effect
+#define SIG_IGN 1 // none
+
+#define SA_RESTART   0x10000000 // afterwards, continue the system call that was interrupted
+#define SA_NODEFER   0x40000000 // don't block the signal itself meanwhile
+#define SA_RESETHAND 0x80000000 // only once
+
+// For sigprocmask().
+#define SIG_BLOCK   0
+#define SIG_UNBLOCK 1
+#define SIG_SETMASK 2
+
+// What a function for a signal gets as its second argument, siginfo_t...
+struct signal_info {
+    int32_t signal, error, reason;
+    uint32_t address; // for the signals that are about one
+    uint32_t unused[28];
+};
+
+#define ILL_ILLOPC  1 // reasons for SIGILL,
+#define BUS_ADRALN  1 // SIGBUS
+#define SEGV_MAPERR 1 // and SIGSEGV: nothing is there,
+#define SEGV_ACCERR 2 // or it isn't allowed
+
+// ...and as its third, ucontext_t.
+struct signal_context {
+    uint32_t flags, next, stack[3];
+    uint32_t trap, error, old_mask;
+    uint32_t r[13], sp, lr, pc, cpsr;
+    uint32_t fault_address;
+    uint64_t blocked;
+    uint32_t unused[30];
+    uint64_t floating_point_registers[64];
+};
+
+// For setitimer(). An alarm goes off after the time in value, and then again and again if
+// interval isn't 0.
+struct alarm_time {
+    int32_t interval_seconds, interval_microseconds, value_seconds, value_microseconds;
+};
+
+#define ITIMER_REAL 0
 
 // What a new program finds on its stack, after its arguments and environment: a list of
 // numbers, each followed by a value. It ends with FACT_END.

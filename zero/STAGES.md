@@ -264,13 +264,38 @@ the library expects. That is what an interface that many systems share is good f
 **Try it.** Unpack `third_party/musl/musl-1.2.6.tar.gz` and follow `puts()` from
 `src/stdio/puts.c` down to the `svc` instruction in `arch/arm/syscall_arch.h`.
 
+## Stage 12: signal handlers
+
+**What it adds.** A program can have one of its functions called when a signal arrives:
+when the user presses Ctrl-C, when a child ends, when some time has passed, or when the
+program itself used an address that it shouldn't have.
+
+**Read it in this order**
+
+1. `user/catch.c`: a program that Ctrl-C doesn't stop.
+2. `signal_send()` in `kernel/signals.c`: usually, nothing happens yet.
+3. `signals_handle()` and `call_handler()`: on the way back to the program, the kernel
+   makes it look as if the program had called the function itself.
+4. `sys_sigreturn()`: the way back from there to what the program was doing.
+5. `trap_handler()` in `kernel/trap.c`: what happens to a system call that was waiting.
+6. `user/signaltest.c`: the finer points.
+
+**The idea to take away.** Nobody can make a program that is running call a function. But
+the kernel holds all of its registers while it isn't running, and can change them. The
+program can do the same: in `test_faults()`, a handler moves the program past an
+instruction that would never work.
+
+**Try it.** Run `catch`, and press Ctrl-C. Then change its `sleep(1)` to a loop that does
+nothing until `count` changes. It still works, because the timer interrupts the loop a
+hundred times a second, and each time is an opportunity to deliver the signal.
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:
 
 | Missing | What it means |
 |---|---|
-| Signal handlers | Signals can end a process or be ignored, but not call a function |
+| Stopping and continuing processes | Ctrl-Z, `fg` and `bg` |
 | Users and permissions | Everyone may do everything |
 | Threads, `poll`, `select`, sockets | Programs that use them build, but these calls fail |
 | Memory shared between processes | `mmap` only gives a process memory of its own |

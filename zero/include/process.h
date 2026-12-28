@@ -9,6 +9,7 @@
 #include "arch/trap.h"
 #include "file.h"
 #include "process_info.h"
+#include "signals.h"
 
 #define MAX_FDS 16
 
@@ -38,11 +39,19 @@ struct process {
     uint32_t *kernel_sp;
 
     const void *waiting_for; // see process_wait()
+    uint64_t wake_at;        // or 0 if it waits for as long as it takes
 
+    // Signals. The sets have one bit for each signal. See signals.c.
     bool is_protected;        // signals don't end it
-    int stopped_by;           // the signal that is going to end it, or 0
-    uint32_t ignored_signals; // one bit for each
-    int wait_status;          // once it has ended: why, in the format of waitpid()
+    uint64_t pending_signals; // have arrived, but nothing has been done about them yet
+    uint64_t blocked_signals; // have to wait, because the program wants them to
+    uint64_t awaited_signals; // sys_rt_sigtimedwait() is waiting for these
+    uint64_t blocked_before;  // what sys_rt_sigsuspend() has replaced for now...
+    bool in_sigsuspend;       // ...if it has
+    struct signal_action signal_actions[SIGNAL_COUNT];
+    uint64_t alarm_at, alarm_interval; // when to send SIGALRM, or 0
+
+    int wait_status; // once it has ended: why, in the format of waitpid()
 
     // A file descriptor is an index into this array. NULL means it's not in use.
     struct file *files[MAX_FDS];
@@ -97,9 +106,8 @@ _Noreturn void process_end(int wait_status);
 // or 0 if none has ended yet and dont_wait is set.
 int process_wait_for_child(int pid, int *wait_status, bool dont_wait);
 
-// Sends a signal to a process, or to a group if pid is negative. Signals always end
-// the process, unless it ignores them. Returns how many processes that will end, or a
-// negative error number. May be called from an interrupt.
+// Sends a signal to a process, or to a group if pid is negative. Returns how many
+// processes don't ignore it, or a negative error number. May be called from an interrupt.
 int process_signal(int pid, int signal);
 
 // For both, a pid of 0 means the current process.
@@ -113,12 +121,12 @@ bool process_get_info(unsigned slot, struct process_info *info);
 // comparing. Waking up doesn't mean that the event is still true, since another
 // process may have got there first, so always wait in a loop.
 //
-// This returns false if the process has been told to stop. Then clean up and return
-// from the system call; the process ends before it gets back to the program.
+// This returns false if there is a signal, which may even end the process. Then clean up
+// and return from the system call, so that the program can deal with it.
 //
 //     while (nothing_to_read) {
 //         if (!process_wait(&buffer))
-//             return -EINTR;
+//             return -ERESTART;
 //     }
 //
 // If the event comes from an interrupt, keep interrupts blocked from before the check
@@ -126,14 +134,17 @@ bool process_get_info(unsigned slot, struct process_info *info);
 bool process_wait(const void *event);
 void process_wake(const void *event); // may be called from an interrupt
 
+// The same, but also stops waiting when timer_us() reaches this time.
+bool process_wait_until(const void *event, uint64_t time_us);
+
 // Called for each timer tick, from the interrupt.
 void process_tick(void);
 
-// Called on the way back to a program, with interrupts blocked. Ends the process if
-// it has been told to stop, and lets another one run if this one has had its turn.
+// Called on the way back to a program, with interrupts blocked. Lets another process run
+// if this one has had its turn.
 void process_before_resuming(void);
 
-// Waits until timer_us() reaches this time.
+// Waits until timer_us() reaches this time. Returns -EINTR if a signal arrives first.
 int process_sleep_until(uint64_t time_us);
 
 // The same for a number of milliseconds. This one also works while the kernel starts,

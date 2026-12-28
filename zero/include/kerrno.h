@@ -34,3 +34,7 @@
 #define ENOSYS       38 // no such system call
 #define ENOTEMPTY    39 // directory not empty
 #define ETIMEDOUT    110 // took too long
+
+// A system call that was stopped by a signal returns this if it can simply be made again
+// afterwards. Programs never see it: the call either is made again, or returns EINTR.
+#define ERESTART     512

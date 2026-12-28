@@ -17,6 +17,7 @@
 #define SYS_CHDIR           12  // (path)
 #define SYS_LSEEK           19  // (fd, offset, from) -> new position
 #define SYS_GETPID          20  // () -> pid
+#define SYS_PAUSE           29  // () waits for a signal
 #define SYS_ACCESS          33  // (path, mode) whether the file exists
 #define SYS_KILL            37  // (pid, signal)
 #define SYS_RENAME          38  // (from, to)
@@ -32,8 +33,11 @@
 #define SYS_GETPPID         64  // () -> pid of the parent
 #define SYS_READLINK        85  // (path, buffer, size) -> length
 #define SYS_MUNMAP          91  // (address, size)
+#define SYS_SETITIMER       104 // (kind, struct alarm_time *new, struct alarm_time *old)
+#define SYS_GETITIMER       105 // (kind, struct alarm_time *time)
 #define SYS_WAIT4           114 // (pid, int *status, options, usage) -> pid
 #define SYS_FSYNC           118 // (fd)
+#define SYS_SIGRETURN       119 // () the end of a function that was called for a signal
 #define SYS_CLONE           120 // (flags, stack, ...) -> pid, like fork
 #define SYS_UNAME           122 // (struct system_name *name)
 #define SYS_MPROTECT        125 // (address, size, protection)
@@ -42,7 +46,12 @@
 #define SYS_READV           145 // (fd, struct buffer_part *parts, count) -> bytes read
 #define SYS_WRITEV          146 // (fd, struct buffer_part *parts, count) -> bytes written
 #define SYS_NANOSLEEP       162 // (struct time32 *time, struct time32 *remaining)
+#define SYS_RT_SIGRETURN    173 // the same as SYS_SIGRETURN
 #define SYS_RT_SIGACTION    174 // (signal, new action, old action, size of a signal set)
+#define SYS_RT_SIGPROCMASK  175 // (how, new set, old set, size)
+#define SYS_RT_SIGPENDING   176 // (set, size)
+#define SYS_RT_SIGTIMEDWAIT 177 // (set, info, struct time32 *time, size) -> signal
+#define SYS_RT_SIGSUSPEND   179 // (set, size)
 #define SYS_PREAD64         180 // (fd, buffer, size, unused, position in r4 and r5)
 #define SYS_PWRITE64        181 // (fd, buffer, size, unused, position in r4 and r5)
 #define SYS_GETCWD          183 // (buffer, size) -> size of the path, including the \0

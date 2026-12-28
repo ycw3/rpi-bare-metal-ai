@@ -21,26 +21,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "check.h"
+
 extern char **environ; // POSIX leaves it to programs to declare this one
-
-static int checks, failures;
-
-#define CHECK(condition)                                                   \
-    do {                                                                   \
-        checks++;                                                          \
-        if (!(condition)) {                                                \
-            failures++;                                                    \
-            printf("FAIL: line %d: %s (errno: %s)\n", __LINE__, #condition, \
-                   strerror(errno));                                       \
-        }                                                                  \
-    } while (0)
-
-// Checks that something fails with this error.
-#define CHECK_ERROR(expression, error)                                     \
-    do {                                                                   \
-        errno = 0;                                                         \
-        CHECK((expression) == -1 && errno == (error));                     \
-    } while (0)
 
 static int file_contains(const char *path, const char *expected, int length)
 {
@@ -227,17 +210,6 @@ static void test_directories(void)
     CHECK_ERROR(rmdir("sub/f3"), ENOTDIR);
     CHECK(unlink("sub/f3") == 0 && rmdir("sub") == 0);
     CHECK(chdir("..") == 0 && rmdir("d") == 0);
-}
-
-static int run(int (*function)(void)) // in a child; returns its status
-{
-    fflush(stdout);
-    pid_t pid = fork();
-    if (pid == 0)
-        _exit(function());
-    int status = -1;
-    CHECK(waitpid(pid, &status, 0) == pid);
-    return status;
 }
 
 static int variable = 1;
@@ -595,6 +567,5 @@ int main(int argc, char **argv)
     test_system();
     test_bad_arguments();
     test_library();
-    printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
-    return failures != 0;
+    return report_checks();
 }

@@ -27,6 +27,8 @@ struct trap_frame {
 #define MODE_MASK 0x1Fu
 #define MODE_USER 0x10u
 
+#define CPSR_THUMB (1u << 5) // the program uses the short "Thumb" instructions
+
 // What cpsr should be when a program starts: user mode, with interrupts allowed.
 // Fast interrupts stay blocked, since we don't use them. So do "imprecise aborts",
 // late error reports from the hardware: one may be left over from before the kernel

@@ -8,7 +8,6 @@
 #include "kerrno.h"
 #include "kstring.h"
 #include "process.h"
-#include "signals.h"
 
 #define KEY_CTRL_C    3
 #define KEY_CTRL_D    4
@@ -28,14 +27,22 @@ static char line[LINE_SIZE];
 static size_t line_length, line_used;
 static bool busy; // a process is in the middle of tty_read()
 
+// The line isn't complete, because the process that was reading it got a signal. The next
+// one to read continues it...
+static bool line_is_unfinished;
+// ...unless the signal was from Ctrl-C.
+static volatile bool line_was_dropped;
+
 static int foreground;
 
 // Usually runs inside an interrupt. It must not print: the interrupt may have arrived
 // in the middle of another print.
 void tty_key_typed(char c)
 {
-    if (c == KEY_CTRL_C && process_signal(-foreground, SIGINT) > 0)
+    if (c == KEY_CTRL_C && process_signal(-foreground, SIGINT) > 0) {
+        line_was_dropped = true;
         return;
+    }
     if (keys_added - keys_taken < KEYS_SIZE) // if it's full, drop it
         keys[keys_added++ % KEYS_SIZE] = c;
     process_wake(keys);
@@ -63,7 +70,7 @@ static int get_key(void)
     uint32_t before = cpu_interrupts_block();
     while (!result && keys_added == keys_taken) {
         if (!process_wait(keys))
-            result = -EINTR;
+            result = -ERESTART;
     }
     if (!result)
         result = (unsigned char)keys[keys_taken++ % KEYS_SIZE];
@@ -73,11 +80,13 @@ static int get_key(void)
 
 static int edit_line(void)
 {
-    line_length = line_used = 0;
+    if (!line_is_unfinished || line_was_dropped)
+        line_length = line_used = 0;
+    line_is_unfinished = line_was_dropped = false;
     for (;;) {
         int c = get_key();
         if (c < 0) {
-            line_length = 0;
+            line_is_unfinished = true;
             return c;
         }
         if (c == '\r') // the Enter key
@@ -114,16 +123,16 @@ int tty_read(char *buffer, size_t size)
     while (busy) {
         if (!process_wait(&busy)) {
             cpu_interrupts_restore(before);
-            return -EINTR;
+            return -ERESTART;
         }
     }
     busy = true;
     cpu_interrupts_restore(before);
 
     int error = 0;
-    if (line_used == line_length)
+    if (line_is_unfinished || line_used == line_length)
         error = edit_line();
-    size_t count = line_length - line_used;
+    size_t count = error ? 0 : line_length - line_used;
     if (count > size)
         count = size;
     memcpy(buffer, line + line_used, count);

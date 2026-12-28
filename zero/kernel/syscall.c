@@ -8,7 +8,6 @@
 #include "kerrno.h"
 #include "pages.h"
 #include "process.h"
-#include "signals.h"
 #include "syscalls.h"
 #include "system_calls.h"
 #include "user_memory.h"
@@ -83,29 +82,6 @@ static int sys_kill(int pid, int signal)
     return result < 0 ? result : 0;
 }
 
-// A signal can only be ignored or have its normal effect, which is to end the program.
-// Calling a function in the program isn't supported.
-static int sys_rt_sigaction(int signal, uintptr_t new_address, uintptr_t old_address)
-{
-    if (signal <= 0 || signal >= SIGNAL_COUNT)
-        return -EINVAL;
-    uint32_t bit = 1u << signal;
-    struct signal_action old = { .handler = current->ignored_signals & bit ? SIG_IGN : SIG_DFL };
-
-    if (new_address) {
-        struct signal_action new;
-        if (copy_from_program(&new, new_address, sizeof new) < 0)
-            return -EFAULT;
-        if (signal == SIGKILL || (new.handler != SIG_DFL && new.handler != SIG_IGN))
-            return -EINVAL;
-        if (new.handler == SIG_IGN)
-            current->ignored_signals |= bit;
-        else
-            current->ignored_signals &= ~bit;
-    }
-    return old_address ? copy_to_program(old_address, &old, sizeof old) : 0;
-}
-
 // The C library keeps what belongs to a thread in one place, and expects its address in a
 // register that programs can read but only the kernel is supposed to change.
 static int sys_set_tls(uint32_t value)
@@ -152,7 +128,7 @@ static int64_t wide(uint32_t low, uint32_t high)
     return (int64_t)((uint64_t)high << 32 | low);
 }
 
-int system_call(struct trap_frame *frame)
+static int make_call(struct trap_frame *frame)
 {
     uint32_t *r = frame->r;
 
@@ -194,9 +170,21 @@ int system_call(struct trap_frame *frame)
 
     case SYS_CLOCK_GETTIME64: return sys_clock_gettime64(r[0], r[1]);
     case SYS_CLOCK_GETRES:    return sys_clock_getres(r[0], r[1]);
-    case SYS_NANOSLEEP:       return sys_nanosleep(r[0]);
-    case SYS_CLOCK_NANOSLEEP: return sys_clock_nanosleep(r[0], r[1], r[2]);
-    case SYS_CLOCK_NANOSLEEP_TIME64: return sys_clock_nanosleep_time64(r[0], r[1], r[2]);
+    case SYS_NANOSLEEP:       return sys_nanosleep(r[0], r[1]);
+    case SYS_CLOCK_NANOSLEEP: return sys_clock_nanosleep(r[0], r[1], r[2], r[3]);
+    case SYS_CLOCK_NANOSLEEP_TIME64:
+        return sys_clock_nanosleep_time64(r[0], r[1], r[2], r[3]);
+    case SYS_SETITIMER:       return sys_setitimer(r[0], r[1], r[2]);
+    case SYS_GETITIMER:       return sys_getitimer(r[0], r[1]);
+
+    case SYS_KILL:
+    case SYS_TKILL:           return sys_kill(r[0], r[1]);
+    case SYS_RT_SIGACTION:    return sys_rt_sigaction(r[0], r[1], r[2], r[3]);
+    case SYS_RT_SIGPROCMASK:  return sys_rt_sigprocmask(r[0], r[1], r[2], r[3]);
+    case SYS_RT_SIGPENDING:   return sys_rt_sigpending(r[0], r[1]);
+    case SYS_RT_SIGSUSPEND:   return sys_rt_sigsuspend(r[0], r[1]);
+    case SYS_RT_SIGTIMEDWAIT: return sys_rt_sigtimedwait(r[0], r[1], r[2], r[3]);
+    case SYS_PAUSE:           return sys_pause();
 
     case SYS_EXIT:
     case SYS_EXIT_GROUP:      process_end((r[0] & 0xFF) << 8);
@@ -208,9 +196,6 @@ int system_call(struct trap_frame *frame)
     case SYS_CLONE:           return sys_clone(r[0], r[1], frame);
     case SYS_EXECVE:          return sys_execve(r[0], r[1], r[2], frame);
     case SYS_WAIT4:           return sys_wait4(r[0], r[1], r[2], r[3]);
-    case SYS_KILL:
-    case SYS_TKILL:           return sys_kill(r[0], r[1]);
-    case SYS_RT_SIGACTION:    return sys_rt_sigaction(r[0], r[1], r[2]);
     case SYS_SETPGID:         return process_set_group(r[0], r[1]);
     case SYS_GETPGID:         return process_get_group(r[0]);
     case SYS_SET_TLS:         return sys_set_tls(r[0]);
@@ -230,4 +215,20 @@ int system_call(struct trap_frame *frame)
 
     default: return -ENOSYS;
     }
+}
+
+bool system_call(struct trap_frame *frame)
+{
+    // These don't have a result. They put all registers back as they were before the
+    // signal.
+    if (frame->r[7] == SYS_SIGRETURN || frame->r[7] == SYS_RT_SIGRETURN) {
+        sys_sigreturn(frame);
+        return true;
+    }
+
+    int result = make_call(frame);
+    if (result == -ERESTART)
+        return false;
+    frame->r[0] = result;
+    return true;
 }

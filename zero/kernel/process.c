@@ -8,7 +8,6 @@
 #include "kstring.h"
 #include "pages.h"
 #include "panic.h"
-#include "signals.h"
 
 #define MAX_PROCESSES     32
 #define KERNEL_STACK_SIZE 8192
@@ -77,8 +76,6 @@ void process_run(void)
 
 void process_before_resuming(void)
 {
-    if (current->stopped_by)
-        process_end(current->stopped_by);
     if (turn_is_over)
         switch_to_next();
 }
@@ -348,6 +345,8 @@ int process_fork(const struct trap_frame *frame, uint32_t stack)
     child->parent = current;
     child->page_table = table;
     child->is_protected = false;
+    child->pending_signals = 0;
+    child->alarm_at = 0;
     for (int fd = 0; fd < MAX_FDS; fd++) {
         if (child->files[fd])
             file_share(child->files[fd]);
@@ -379,6 +378,7 @@ int process_execute(const char *path, struct arguments *arguments, struct trap_f
     mmu_table_clear(old_table);
     current->heap_start = current->heap_end = heap;
     current->thread_pointer = 0;
+    signals_forget_handlers();
     for (int fd = 0; fd < MAX_FDS; fd++) {
         if (current->files[fd] && (current->close_on_exec & 1u << fd)) {
             file_close(current->files[fd]);
@@ -415,11 +415,18 @@ void process_end(int wait_status)
     }
     process_wake(first);
 
+    // Tell the parent. If it ignores that on purpose, it won't ask for the result either,
+    // so give that job to the first process too.
+    process_wake(current->parent);
+    if (current->parent->signal_actions[SIGCHLD].handler == SIG_IGN)
+        current->parent = first;
+    else
+        signal_send(current->parent, SIGCHLD);
+
     // The slot stays in use until the parent has asked for the result. That is also
     // what makes it safe that we are still on this process's kernel stack.
     current->wait_status = wait_status;
     current->state = PROCESS_ENDED;
-    process_wake(current->parent);
     switch_to_next();
     panic("a process that had ended was resumed");
 }
@@ -454,7 +461,7 @@ int process_wait_for_child(int pid, int *wait_status, bool dont_wait)
         if (dont_wait)
             return 0;
         if (!process_wait(current))
-            return -EINTR;
+            return -ERESTART;
     }
 }
 
@@ -467,23 +474,18 @@ int process_signal(int pid, int signal)
 
     uint32_t before = cpu_interrupts_block();
     bool found = false;
-    int stopped = 0;
+    int count = 0;
     for (struct process *p = first; p < processes + MAX_PROCESSES; p++) {
         if (p->state != PROCESS_READY && p->state != PROCESS_WAITING)
             continue;
         if (pid > 0 ? p->pid != pid : p->group != -pid)
             continue;
         found = true;
-        if (signal == 0 || p->is_protected) // 0 only asks whether the process exists
-            continue;
-        if (signal != SIGKILL && (p->ignored_signals & (1u << signal)))
-            continue;
-        p->stopped_by = signal;
-        p->state = PROCESS_READY; // so that it finds out
-        stopped++;
+        if (signal != 0) // that only asks whether the process exists
+            count += signal_send(p, signal);
     }
     cpu_interrupts_restore(before);
-    return found ? stopped : -ESRCH;
+    return found ? count : -ESRCH;
 }
 
 int process_set_group(int pid, int group)
@@ -526,14 +528,20 @@ bool process_get_info(unsigned slot, struct process_info *info)
 
 bool process_wait(const void *event)
 {
+    return process_wait_until(event, 0);
+}
+
+bool process_wait_until(const void *event, uint64_t time_us)
+{
     uint32_t before = cpu_interrupts_block();
-    if (!current->stopped_by) {
+    if (!signal_is_waiting()) {
         current->waiting_for = event;
+        current->wake_at = time_us;
         current->state = PROCESS_WAITING;
         switch_to_next();
     }
     cpu_interrupts_restore(before);
-    return !current->stopped_by;
+    return !signal_is_waiting();
 }
 
 void process_wake(const void *event)
@@ -546,25 +554,29 @@ void process_wake(const void *event)
     cpu_interrupts_restore(before);
 }
 
-// The event that sleeping processes wait for.
-static const char clock_ticked;
-
 void process_tick(void)
 {
     turn_is_over = true;
-    process_wake(&clock_ticked);
+    uint64_t now = timer_us();
+    for (struct process *p = first; p < processes + MAX_PROCESSES; p++) {
+        if (p->state == PROCESS_WAITING && p->wake_at && p->wake_at <= now)
+            p->state = PROCESS_READY;
+        if ((p->state == PROCESS_READY || p->state == PROCESS_WAITING)
+            && p->alarm_at && p->alarm_at <= now) {
+            signal_send(p, SIGALRM);
+            p->alarm_at = p->alarm_interval ? now + p->alarm_interval : 0;
+        }
+    }
 }
 
 int process_sleep_until(uint64_t time_us)
 {
-    int error = 0;
-    uint32_t before = cpu_interrupts_block();
-    while (!error && timer_us() < time_us) {
-        if (!process_wait(&clock_ticked))
-            error = -EINTR;
+    static const char nothing; // only the time matters
+    while (timer_us() < time_us) {
+        if (!process_wait_until(&nothing, time_us))
+            return -EINTR;
     }
-    cpu_interrupts_restore(before);
-    return error;
+    return 0;
 }
 
 void process_sleep_ms(uint32_t milliseconds)
