@@ -71,9 +71,4 @@ static inline void cpu_interrupts_allow(void)
 // Sleeps until a device asks for attention. This works even while interrupts are
 // blocked, which avoids a trap: if you check for work, find none, and an interrupt
 // arrives before you fall asleep, you wake up straight away.
-static inline void cpu_wait_for_interrupt(void)
-{
-    __asm__ volatile("mcr p15, 0, %0, c7, c10, 4\n\t" // finish all memory writes
-                     "mcr p15, 0, %0, c7, c0, 4"
-                     : : "r"(0) : "memory");
-}
+void cpu_wait_for_interrupt(void);
