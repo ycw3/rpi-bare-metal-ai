@@ -26,9 +26,9 @@ CFLAGS   := $(CPUFLAGS) -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding \
 LDFLAGS  := $(CPUFLAGS) -nostdlib -static -T linker.ld -Wl,--build-id=none
 
 SOURCES := $(wildcard arch/*.S arch/*.c board/*.c kernel/*.c)
-OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES)) $(BUILD)/user/programs.S.o
+OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES)) $(BUILD)/user/ramdisk.S.o
 
-.PHONY: all run debug gdb test test-boot test-printf disasm sdcard docs where clean help
+.PHONY: all run debug gdb test test-boot test-printf test-path disasm sdcard docs where clean help
 
 all: $(IMG)
 
@@ -60,7 +60,7 @@ debug: $(IMG)
 gdb: $(ELF)
 	$(GDB) $(ELF) -ex "target remote :1234"
 
-test: test-printf test-boot
+test: test-printf test-path test-boot
 
 test-boot: $(IMG)
 	$(PYTHON) tests/boot_test.py $(QEMU) $(QEMUFLAGS)
@@ -71,6 +71,12 @@ test-printf:
 	$(HOSTCC) -std=gnu11 -Wall -Wextra -Iinclude -o $(BUILD)/printf_test \
 		tests/printf_test.c kernel/printf.c
 	$(BUILD)/printf_test
+
+test-path:
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -std=gnu11 -Wall -Wextra -fno-builtin -Iinclude -o $(BUILD)/path_test \
+		tests/path_test.c kernel/path.c
+	$(BUILD)/path_test
 
 disasm: $(ELF)
 	$(CROSS)objdump -d -S $< > $(BUILD)/kernel.asm
@@ -83,7 +89,7 @@ PROGRAMS       := $(patsubst user/%.c,$(BUILD)/user/%.elf,$(wildcard user/*.c))
 USER_CFLAGS    := -mcpu=arm1176jzf-s -marm -mfloat-abi=soft -std=gnu11 -O2 -g \
                   -Wall -Wextra -fno-builtin -Iinclude -Iuser/lib -MMD -MP
 USER_LIBRARY   := $(patsubst %,$(BUILD)/user/%.o,$(wildcard user/lib/*.S user/lib/*.c) \
-                  kernel/printf.c)
+                  kernel/printf.c kernel/string.c)
 
 $(BUILD)/user/%.elf: $(BUILD)/user/user/%.c.o $(USER_LIBRARY) user/program.ld
 	$(CROSS)gcc $(USER_CFLAGS) -nostdlib -static -T user/program.ld \
@@ -94,7 +100,16 @@ $(BUILD)/user/%.o: % Makefile
 	@mkdir -p $(dir $@)
 	$(CROSS)gcc $(USER_CFLAGS) -c $< -o $@
 
-$(BUILD)/user/programs.S.o: user/programs.S $(PROGRAMS)
+# The files that the kernel starts with: the programs in /bin, everything in
+# user/files, and an empty /tmp.
+RAMDISK_FILES := $(wildcard user/files/*)
+RAMDISK_ITEMS := bin/ tmp/ $(foreach p,$(PROGRAMS),bin/$(basename $(notdir $(p)))=$(p)) \
+                 $(foreach f,$(RAMDISK_FILES),$(notdir $(f))=$(f))
+
+$(BUILD)/ramdisk.tar: $(PROGRAMS) $(RAMDISK_FILES) tools/make_tar.py Makefile
+	$(PYTHON) tools/make_tar.py $@ $(RAMDISK_ITEMS)
+
+$(BUILD)/user/ramdisk.S.o: user/ramdisk.S $(BUILD)/ramdisk.tar
 	$(CROSS)gcc $(CFLAGS) -c $< -o $@
 
 .SECONDARY:

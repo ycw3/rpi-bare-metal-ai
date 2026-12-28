@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "file.h"
+
+#define MAX_FDS 16
+
 enum process_state {
     PROCESS_UNUSED,  // this slot in the table is free
     PROCESS_READY,   // running, or waiting for its turn
@@ -23,15 +27,19 @@ struct process {
     uint32_t *kernel_sp;
 
     const void *waiting_for; // see process_wait()
+
+    // A file descriptor is an index into this array. NULL means it's not in use.
+    struct file *files[MAX_FDS];
+    char directory[PATH_SIZE]; // where relative paths start
 };
 
 // The process that is running. Never NULL: when there is nothing to do, this is the
 // idle process.
 extern struct process *current;
 
-// Starts a program from an ELF file in memory. Returns its pid, or a negative error
-// number.
-int process_create(const char *name, const void *elf, size_t size);
+// Starts the program in this file, with the console as its input and output. Returns
+// its pid, or a negative error number.
+int process_create(const char *path);
 
 // Runs all processes. Whatever called this becomes the idle process.
 _Noreturn void process_run(void);

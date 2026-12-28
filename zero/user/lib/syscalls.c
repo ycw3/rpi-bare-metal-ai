@@ -3,6 +3,10 @@
 // headers.
 
 #include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "syscalls.h"
@@ -49,6 +53,82 @@ ssize_t read(int fd, void *buffer, size_t size)
 ssize_t write(int fd, const void *buffer, size_t size)
 {
     return result(system_call(SYS_WRITE, fd, (int)buffer, size));
+}
+
+int open(const char *path, int flags, ...)
+{
+    return result(system_call(SYS_OPEN, (int)path, flags, 0));
+}
+
+int close(int fd)
+{
+    return result(system_call(SYS_CLOSE, fd, 0, 0));
+}
+
+off_t lseek(int fd, off_t offset, int from)
+{
+    return result(system_call(SYS_LSEEK, fd, offset, from));
+}
+
+static int convert_info(int error, const struct file_info *info, struct stat *stat)
+{
+    if (result(error) < 0)
+        return -1;
+    memset(stat, 0, sizeof *stat);
+    stat->st_mode = info->type | 0755; // everyone may do everything
+    stat->st_size = info->size;
+    stat->st_nlink = 1;
+    return 0;
+}
+
+int stat(const char *path, struct stat *stat)
+{
+    struct file_info info;
+    int error = system_call(SYS_FILE_INFO, (int)path, (int)&info, 0);
+    return convert_info(error, &info, stat);
+}
+
+int fstat(int fd, struct stat *stat)
+{
+    struct file_info info;
+    int error = system_call(SYS_OPEN_FILE_INFO, fd, (int)&info, 0);
+    return convert_info(error, &info, stat);
+}
+
+int read_directory(int fd, struct directory_entry *entry)
+{
+    return result(system_call(SYS_READ_DIRECTORY, fd, (int)entry, 0));
+}
+
+int mkdir(const char *path, mode_t mode)
+{
+    (void)mode; // there are no permissions
+    return result(system_call(SYS_MAKE_DIRECTORY, (int)path, 0, 0));
+}
+
+int unlink(const char *path)
+{
+    return result(system_call(SYS_REMOVE, (int)path, 0, 0));
+}
+
+int rmdir(const char *path)
+{
+    return result(system_call(SYS_REMOVE, (int)path, 0, 0));
+}
+
+int rename(const char *from, const char *to)
+{
+    return result(system_call(SYS_RENAME, (int)from, (int)to, 0));
+}
+
+int chdir(const char *path)
+{
+    return result(system_call(SYS_CHDIR, (int)path, 0, 0));
+}
+
+char *getcwd(char *buffer, size_t size)
+{
+    return result(system_call(SYS_GETCWD, (int)buffer, size, 0)) < 0 ? NULL : buffer;
 }
 
 pid_t getpid(void)

@@ -67,6 +67,21 @@ int memcmp(const void *a, const void *b, size_t count)
     return 0;
 }
 
+size_t kstrlen(const char *string)
+{
+    size_t length = 0;
+    while (string[length])
+        length++;
+    return length;
+}
+
+int kstrcmp(const char *a, const char *b)
+{
+    while (*a && *a == *b)
+        a++, b++;
+    return (unsigned char)*a - (unsigned char)*b;
+}
+
 void kstrlcpy(char *dest, const char *src, size_t size)
 {
     size_t i = 0;

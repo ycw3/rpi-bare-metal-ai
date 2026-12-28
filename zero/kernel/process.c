@@ -81,28 +81,69 @@ static bool map_user_stack(uint32_t *table)
     return true;
 }
 
-int process_create(const char *name, const void *elf, size_t size)
+// Descriptors 0, 1 and 2 are the program's input, output and error output.
+static int open_console(struct process *p)
+{
+    struct file *console;
+    int error = file_open("/dev/console", O_RDWR, &console);
+    if (error)
+        return error;
+    p->files[0] = p->files[1] = p->files[2] = console;
+    file_share(console);
+    file_share(console);
+    return 0;
+}
+
+static void close_files(struct process *p)
+{
+    for (int fd = 0; fd < MAX_FDS; fd++) {
+        if (p->files[fd])
+            file_close(p->files[fd]);
+        p->files[fd] = NULL;
+    }
+}
+
+static const char *last_part(const char *path)
+{
+    const char *name = path;
+    for (; *path; path++) {
+        if (*path == '/')
+            name = path + 1;
+    }
+    return name;
+}
+
+int process_create(const char *path)
 {
     struct process *p = find_unused();
     if (!p)
         return -EAGAIN;
     size_t slot = p - processes;
 
+    struct file *program;
+    int error = file_open(path, O_RDONLY, &program);
+    if (error)
+        return error;
+
     uintptr_t entry;
     uint32_t *table = page_tables[slot];
     mmu_table_init(table);
-    int error = elf_load(table, elf, size, &entry);
+    error = elf_load(table, program, &entry);
+    file_close(program);
     if (!error && !map_user_stack(table))
         error = -ENOMEM;
+
+    memset(p, 0, sizeof *p);
+    if (!error)
+        error = open_console(p);
     if (error) {
         mmu_table_clear(table);
         return error;
     }
-
-    memset(p, 0, sizeof *p);
     p->pid = ++last_pid;
     p->page_table = table;
-    kstrlcpy(p->name, name, sizeof p->name);
+    kstrlcpy(p->name, last_part(path), sizeof p->name);
+    kstrlcpy(p->directory, "/", sizeof p->directory);
 
     // Make the new process look as if it had been interrupted just before its first
     // instruction, and had then been switched away from. At the top of its kernel
@@ -138,6 +179,8 @@ void process_run(void)
 void process_exit(int status)
 {
     (void)status; // nobody can ask for it yet
+
+    close_files(current);
 
     cpu_interrupts_block();
     mmu_use(NULL); // stop using the table before taking it apart

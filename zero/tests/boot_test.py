@@ -224,6 +224,22 @@ def test_programs(machine, font):
     machine.passed("end of file")
 
 
+FILES_OUTPUT = """\
+/ contains: dev/ bin/ tmp/ welcome.txt
+/welcome.txt: Welcome! This file was built into the kernel.
+/missing.txt: error 2
+/tmp/demo/notes.txt: Hello, file!
+notes.txt has 23 bytes
+. contains:
+"""
+
+
+def test_files(machine, font):
+    for line in FILES_OUTPUT.splitlines():
+        machine.wait_for(line + "\r\n")
+    machine.passed("files in memory")
+
+
 KERNEL_CRASHES = {
     "!1": "undefined instruction 0xe7f000f0",
     "!2": "tried to read address 0x00000000: nothing is mapped there",
@@ -251,7 +267,7 @@ def main():
             test(machine, font)
 
     tests = [(test_display, f"{w}x{h} display", w, h) for w, h in DISPLAY_SIZES]
-    tests += [(test_programs, "programs")]
+    tests += [(test_programs, "programs"), (test_files, "files")]
     tests += [(test_kernel_crash(keys), f"kernel crash {keys}") for keys in KERNEL_CRASHES]
 
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:

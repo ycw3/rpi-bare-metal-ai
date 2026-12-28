@@ -94,3 +94,24 @@ it had been switched away from just before its first instruction.
 
 **Try it.** Change the address in `user/crash.c`: 0 is a null pointer, and writing to
 the address of `main` tries to change the program's own code.
+
+## Stage 5: files
+
+**What it adds.** Everything a program reads and writes is now a file: the terminal,
+a filesystem in memory, and the programs themselves, which are in `/bin`.
+
+**Read it in this order**
+
+1. `user/files.c`: what programs can do now.
+2. `include/file.h`: the interface that all kinds of files follow.
+3. `kernel/devices.c`: the simplest example of it.
+4. `kernel/file.c`: finding the right filesystem, and what is the same for all files.
+5. `kernel/ramfs.c`: a real filesystem.
+6. `kernel/syscall.c`: from a number to a `struct file`.
+7. `kernel/tar.c`: where the first files come from.
+
+**The idea to take away.** `read()` doesn't know what it's reading from. It follows a
+pointer to a function that the filesystem provided. That is how the next stage can
+add the SD card, and the one after it pipes, without changing a single program.
+
+**Try it.** Add a file to `user/files/`, and print it from `user/files.c`.

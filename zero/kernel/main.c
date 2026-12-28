@@ -1,6 +1,7 @@
 #include "arch/cpu.h"
 #include "arch/mmu.h"
 #include "arch/trap.h"
+#include "file.h"
 #include "hal.h"
 #include "kprintf.h"
 #include "pages.h"
@@ -15,13 +16,13 @@
 // Defined by linker.ld. Only their addresses mean anything.
 extern char __kernel_start[], __kernel_end[], __stack_bottom[], __stack_top[];
 
-// The programs, which user/programs.S puts inside the kernel.
-struct program {
-    const char *name;
-    const char *start, *end;
+// An archive with the first files, which user/ramdisk.S puts inside the kernel.
+extern const char ramdisk_start[], ramdisk_end[];
+
+// What to run once the kernel is ready.
+static const char *const programs[] = {
+    "/bin/crash", "/bin/count", "/bin/count", "/bin/files", "/bin/hello",
 };
-extern const struct program programs[];
-extern const struct program programs_end[];
 
 // Runs inside the timer interrupt.
 static void tick(void)
@@ -63,10 +64,12 @@ void kernel_main(void)
 
     kprintf("  uptime  %llu us\n", (unsigned long long)timer_us());
 
-    for (const struct program *p = programs; p < programs_end; p++) {
-        int pid = process_create(p->name, p->start, p->end - p->start);
+    files_init();
+    tar_unpack(ramdisk_start, ramdisk_end);
+    for (size_t i = 0; i < sizeof programs / sizeof programs[0]; i++) {
+        int pid = process_create(programs[i]);
         if (pid < 0)
-            panic("could not start %s: error %d", p->name, -pid);
+            panic("could not start %s: error %d", programs[i], -pid);
     }
 
     tty_init();

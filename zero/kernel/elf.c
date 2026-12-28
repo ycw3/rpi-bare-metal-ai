@@ -44,31 +44,36 @@ struct elf_segment {
 #define SEGMENT_EXECUTE (1u << 0)
 #define SEGMENT_WRITE   (1u << 1)
 
-static bool header_is_valid(const struct elf_header *header, size_t size)
+static bool header_is_valid(const struct elf_header *header)
 {
-    return size >= sizeof *header
-        && memcmp(header->magic, "\177ELF", sizeof header->magic) == 0
+    return memcmp(header->magic, "\177ELF", sizeof header->magic) == 0
         && header->is_64_bit == 1 && header->byte_order == 1
         && header->type == 2 && header->machine == 40
-        && header->segment_size == sizeof(struct elf_segment)
-        && header->segments_offset <= size
-        && header->segment_count <= (size - header->segments_offset) / header->segment_size;
+        && header->segment_size == sizeof(struct elf_segment);
 }
 
 // Files can be damaged or made up, so check everything. The comparisons are written
 // so that no sum can be too big for 32 bits and wrap around.
-static bool segment_is_valid(const struct elf_segment *segment, size_t size)
+static bool segment_is_valid(const struct elf_segment *segment)
 {
-    return segment->offset <= size
-        && segment->size_in_file <= size - segment->offset
-        && segment->size_in_file <= segment->size_in_memory
+    return segment->size_in_file <= segment->size_in_memory
         && segment->address >= USER_START && segment->address < USER_END
         && segment->address % PAGE_SIZE == 0
         && segment->size_in_memory <= USER_END - segment->address;
 }
 
-static int load_segment(uint32_t *table, const uint8_t *file,
-                        const struct elf_segment *segment)
+// Reads exactly this many bytes from this place in the file.
+static int read_at(struct file *file, uint32_t offset, void *buffer, size_t size)
+{
+    int result = file_seek(file, offset, SEEK_SET);
+    if (result >= 0)
+        result = file_read(file, buffer, size);
+    if (result < 0)
+        return result;
+    return (size_t)result == size ? 0 : -ENOEXEC;
+}
+
+static int load_segment(uint32_t *table, struct file *file, const struct elf_segment *segment)
 {
     unsigned flags = (segment->flags & SEGMENT_WRITE ? MAP_WRITE : 0)
                    | (segment->flags & SEGMENT_EXECUTE ? MAP_EXECUTE : 0);
@@ -87,33 +92,41 @@ static int load_segment(uint32_t *table, const uint8_t *file,
 
         if (done < segment->size_in_file) {
             size_t left = segment->size_in_file - done;
-            memcpy(page, file + segment->offset + done, left < PAGE_SIZE ? left : PAGE_SIZE);
+            int error = read_at(file, segment->offset + done, page,
+                                left < PAGE_SIZE ? left : PAGE_SIZE);
+            if (error)
+                return error;
         }
         cache_flush(page, PAGE_SIZE); // it may contain instructions
     }
     return 0;
 }
 
-int elf_load(uint32_t *table, const void *file, size_t size, uintptr_t *entry)
+int elf_load(uint32_t *table, struct file *file, uintptr_t *entry)
 {
-    const struct elf_header *header = file;
-    if (!header_is_valid(header, size))
+    struct elf_header header;
+    int error = read_at(file, 0, &header, sizeof header);
+    if (error)
+        return error;
+    if (!header_is_valid(&header))
         return -ENOEXEC;
 
-    const uint8_t *bytes = file;
-    const struct elf_segment *segments =
-        (const struct elf_segment *)(bytes + header->segments_offset);
-    for (unsigned i = 0; i < header->segment_count; i++) {
-        if (segments[i].type != SEGMENT_LOAD || segments[i].size_in_memory == 0)
+    for (unsigned i = 0; i < header.segment_count; i++) {
+        struct elf_segment segment;
+        error = read_at(file, header.segments_offset + i * sizeof segment, &segment,
+                        sizeof segment);
+        if (error)
+            return error;
+        if (segment.type != SEGMENT_LOAD || segment.size_in_memory == 0)
             continue;
-        if (!segment_is_valid(&segments[i], size))
+        if (!segment_is_valid(&segment))
             return -ENOEXEC;
-        int error = load_segment(table, bytes, &segments[i]);
+        error = load_segment(table, file, &segment);
         if (error)
             return error;
     }
 
     cpu_forget_instructions();
-    *entry = header->entry;
+    *entry = header.entry;
     return 0;
 }
