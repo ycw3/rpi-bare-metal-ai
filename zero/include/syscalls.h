@@ -6,7 +6,7 @@
 // success, or a negative error number (see kerrno.h).
 #pragma once
 
-#define SYS_EXIT            1   // (status)
+#define SYS_EXIT            1   // (status) ends the thread
 #define SYS_FORK            2   // () -> pid of the child, or 0 in the child
 #define SYS_READ            3   // (fd, buffer, size) -> bytes read
 #define SYS_WRITE           4   // (fd, buffer, size) -> bytes written
@@ -38,13 +38,15 @@
 #define SYS_WAIT4           114 // (pid, int *status, options, usage) -> pid
 #define SYS_FSYNC           118 // (fd)
 #define SYS_SIGRETURN       119 // () the end of a function that was called for a signal
-#define SYS_CLONE           120 // (flags, stack, ...) -> pid, like fork
+#define SYS_CLONE           120 // (flags, stack, int *id, thread pointer, clear at end)
+                                // -> pid or thread id, like fork
 #define SYS_UNAME           122 // (struct system_name *name)
 #define SYS_MPROTECT        125 // (address, size, protection)
 #define SYS_GETPGID         132 // (pid) -> group
 #define SYS_LLSEEK          140 // (fd, offset / 2^32, rest, int64_t *position, from)
 #define SYS_READV           145 // (fd, struct buffer_part *parts, count) -> bytes read
 #define SYS_WRITEV          146 // (fd, struct buffer_part *parts, count) -> bytes written
+#define SYS_SCHED_YIELD     158 // () lets another thread run
 #define SYS_NANOSLEEP       162 // (struct time32 *time, struct time32 *remaining)
 #define SYS_RT_SIGRETURN    173 // the same as SYS_SIGRETURN
 #define SYS_RT_SIGACTION    174 // (signal, new action, old action, size of a signal set)
@@ -63,10 +65,11 @@
 #define SYS_GETEGID32       202 // () -> 0
 #define SYS_GETDENTS64      217 // (fd, buffer, size) -> bytes, or 0 at the end
 #define SYS_FCNTL64         221 // (fd, command, argument)
-#define SYS_GETTID          224 // () -> pid
-#define SYS_TKILL           238 // (pid, signal)
-#define SYS_EXIT_GROUP      248 // (status)
-#define SYS_SET_TID_ADDRESS 256 // (address) -> pid
+#define SYS_GETTID          224 // () -> thread id
+#define SYS_TKILL           238 // (thread id, signal)
+#define SYS_FUTEX           240 // (address, operation, value, time or count, address 2)
+#define SYS_EXIT_GROUP      248 // (status) ends the process
+#define SYS_SET_TID_ADDRESS 256 // (address) see clear_at_end in thread.h -> thread id
 #define SYS_CLOCK_GETRES    264 // (clock, struct time32 *resolution)
 #define SYS_CLOCK_NANOSLEEP 265 // (clock, flags, struct time32 *time, *remaining)
 #define SYS_DUP3            358 // (fd, new fd, flags) -> new fd

@@ -122,7 +122,23 @@ struct system_name {
 
 #define WNOHANG 1 // for wait4(): don't wait
 
-#define CLONE_THREAD 0x10000 // for clone(): a thread, not a process
+// For clone(): what the new process shares with this one. With all of these, it is a thread.
+#define CLONE_VM      0x00000100 // the memory
+#define CLONE_FS      0x00000200 // the current directory
+#define CLONE_FILES   0x00000400 // the file descriptors
+#define CLONE_SIGHAND 0x00000800 // the functions for signals
+#define CLONE_THREAD  0x00010000 // the number that getpid() returns
+#define CLONE_ALL     (CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD)
+// What to do besides.
+#define CLONE_SETTLS         0x00080000 // set its thread pointer
+#define CLONE_PARENT_SETTID  0x00100000 // store its number
+#define CLONE_CHILD_CLEARTID 0x00200000 // see clear_at_end in thread.h
+
+// Operations for futex().
+#define FUTEX_WAIT    0
+#define FUTEX_WAKE    1
+#define FUTEX_REQUEUE 3
+#define FUTEX_PRIVATE 128 // all of the threads are in the same process
 
 // For sigaction(). SIG_DFL and SIG_IGN can take the place of a function.
 struct signal_action {

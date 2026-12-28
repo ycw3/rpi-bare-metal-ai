@@ -308,6 +308,12 @@ def test_signals(machine, font):
     run_checks(machine, "signaltest")
 
 
+def test_threads(machine, font):
+    machine.wait_for(PROMPT)
+    run_checks(machine, "threadtest")
+    run_checks(machine, "threadtest")  # nothing is left over from the first time
+
+
 def test_shell(machine, font):
     machine.wait_for(PROMPT)
     for command, expected in SHELL:
@@ -408,7 +414,7 @@ def test_processes(machine, font):
     pid = machine.wait_for(re.compile(r"\[(\d+)\]\r\n"))[1].decode()
     time.sleep(0.3)  # until then, it may still be a copy of the shell
     machine.type("ps\r")
-    machine.wait_for(re.compile(rf" {pid} +\d+ +{pid} (waiting|running) +sleep\r\n"))
+    machine.wait_for(re.compile(rf" {pid} +\d+ +{pid} +1 (waiting|running) +sleep\r\n"))
     # That can be the next prompt or the one after it.
     machine.type(f"kill {pid}\r")
     if not machine.wait_for(re.compile(rf"kill {pid}\r\n(.*finished\r\n)?/\$ "))[1]:
@@ -553,14 +559,14 @@ def test_plugging(machine, font):
     machine.command("device_add", driver="usb-kbd", id="fourth", port="1.2", usb_version=1)
     machine.wait_for("[kernel] usb     keyboard connected")
     machine.press("ps\r")
-    machine.wait_for(re.compile(r" 2 +0 +2 \w+ +usb\r\n"))
+    machine.wait_for(re.compile(r" 2 +0 +2 +1 \w+ +usb\r\n"))
     machine.wait_for(PROMPT)
     machine.passed("behind a hub")
 
     # The process that watches for changes can't be stopped.
     run_command(machine, "kill 2", "")
     machine.type("ps\r")
-    machine.wait_for(re.compile(r" 2 +0 +2 \w+ +usb\r\n"))
+    machine.wait_for(re.compile(r" 2 +0 +2 +1 \w+ +usb\r\n"))
     machine.passed("kernel processes can't be stopped")
 
 
@@ -627,6 +633,7 @@ def main():
         tests.append(pool.submit(run, test_processes, "processes"))
         tests.append(pool.submit(run, test_files, "files"))
         tests.append(pool.submit(run, test_signals, "signals"))
+        tests.append(pool.submit(run, test_threads, "threads"))
         tests.append(pool.submit(run, test_fuzz, "fuzz"))
         tests.append(pool.submit(run, test_plugging, "plugging in"))
         tests += [

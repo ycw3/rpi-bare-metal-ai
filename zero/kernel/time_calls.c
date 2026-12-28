@@ -73,7 +73,7 @@ static int sleep(int clock, int flags, struct time64 *time)
     if (error)
         return error;
     uint64_t end = flags & TIMER_ABSTIME ? us : timer_us() + us;
-    int result = process_sleep_until(end);
+    int result = thread_sleep_until(end);
     uint64_t now = timer_us();
     *time = from_microseconds(now < end ? end - now : 0);
     return result;
@@ -110,7 +110,7 @@ int sys_clock_nanosleep_time64(int clock, int flags, uintptr_t request, uintptr_
     return result;
 }
 
-// Alarms: a signal at a certain time. process_tick() sends it.
+// Alarms: a signal at a certain time. processes_tick() sends it.
 
 int sys_getitimer(int kind, uintptr_t result)
 {

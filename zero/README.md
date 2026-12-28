@@ -1,14 +1,14 @@
 # Raspberry Pi Zero W
 
 A small Unix-like system: a shell, pipes, files in memory and on the SD card, and
-programs written in ordinary C, each in memory of its own. It uses the HDMI screen, a
-USB keyboard and the serial port.
+programs written in ordinary C, each in memory of its own. They use musl, a C library made
+for Linux, unchanged. The system uses the HDMI screen, a USB keyboard and the serial port.
 
 - [STAGES.md](STAGES.md) explains how it was built, step by step, and what is missing.
 - The code walkthrough shows how it works, one step at a time, with the source beside
   it. [Part 1](https://ycw3.github.io/rpi-bare-metal-ai/zero/) is about the first version
   of the kernel, and [Part 2](https://ycw3.github.io/rpi-bare-metal-ai/zero/system/) about
-  the system as it is now.
+  the system at stage 9, before it spoke Linux's interface.
 
 ## Set up
 

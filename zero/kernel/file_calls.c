@@ -2,9 +2,11 @@
 
 #include <stdbool.h>
 
+#include "arch/mmu.h"
 #include "file.h"
 #include "kerrno.h"
 #include "kstring.h"
+#include "pages.h"
 #include "pipe.h"
 #include "process.h"
 #include "screen.h"
@@ -36,6 +38,46 @@ static void set_close_on_exec(int fd, bool close)
 
 // Reading and writing
 
+// Reading from a pipe or the terminal may have to wait. Meanwhile, another thread of the
+// program can give the buffer back to the kernel, or close the file. So these two use a
+// page of our own instead of the program's buffer, and count as one more user of the file.
+
+static int read_and_wait(struct file *file, uintptr_t buffer, size_t size)
+{
+    void *page = page_alloc();
+    if (!page)
+        return -ENOMEM;
+    file_share(file);
+    int result = file_read(file, page, size < PAGE_SIZE ? size : PAGE_SIZE);
+    if (result > 0 && copy_to_program(buffer, page, result) < 0)
+        result = -EFAULT;
+    file_close(file);
+    page_free(page);
+    return result;
+}
+
+static int write_and_wait(struct file *file, uintptr_t buffer, size_t size)
+{
+    void *page = page_alloc();
+    if (!page)
+        return -ENOMEM;
+    file_share(file);
+    size_t done = 0;
+    int result = 0;
+    size_t count;
+    do {
+        count = size - done < PAGE_SIZE ? size - done : PAGE_SIZE;
+        result = copy_from_program(page, buffer + done, count);
+        if (!result)
+            result = file_write(file, page, count);
+        if (result > 0)
+            done += result;
+    } while (result > 0 && (size_t)result == count && done < size);
+    file_close(file);
+    page_free(page);
+    return done ? (int)done : result;
+}
+
 int sys_read(int fd, uintptr_t buffer, size_t size)
 {
     struct file *file = get_file(fd);
@@ -43,7 +85,8 @@ int sys_read(int fd, uintptr_t buffer, size_t size)
         return -EBADF;
     if (!user_can_access(buffer, size, true))
         return -EFAULT;
-    return file_read(file, (void *)buffer, size);
+    return file->operations->seek ? file_read(file, (void *)buffer, size)
+                                  : read_and_wait(file, buffer, size);
 }
 
 int sys_write(int fd, uintptr_t buffer, size_t size)
@@ -53,7 +96,8 @@ int sys_write(int fd, uintptr_t buffer, size_t size)
         return -EBADF;
     if (!user_can_access(buffer, size, false))
         return -EFAULT;
-    return file_write(file, (const void *)buffer, size);
+    return file->operations->seek ? file_write(file, (const void *)buffer, size)
+                                  : write_and_wait(file, buffer, size);
 }
 
 // Reads or writes several buffers, one after the other, until one of them is only done in

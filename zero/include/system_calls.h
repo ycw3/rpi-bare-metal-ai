@@ -58,6 +58,12 @@ int sys_rt_sigpending(uintptr_t result, size_t set_size);
 int sys_rt_sigsuspend(uintptr_t set, size_t set_size);
 int sys_rt_sigtimedwait(uintptr_t set, uintptr_t info, uintptr_t time, size_t set_size);
 int sys_pause(void);
+int sys_tkill(int id, int signal);
+
+// futex.c
+int sys_futex(uintptr_t address, int operation, uint32_t value, uintptr_t time_or_count,
+              uintptr_t other_address);
+int futex_wake(uintptr_t address, int count); // returns how many threads it has woken
 
 // time_calls.c
 

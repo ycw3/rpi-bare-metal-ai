@@ -282,26 +282,46 @@ static void test_interruptions(void)
 }
 
 // A signal can arrive between any two instructions. None of the registers may change.
+
+static void change_registers(int signal)
+{
+    count_call(signal);
+    __asm__ volatile("mov r0, #0\n\tmov r1, #0\n\tmov r2, #0\n\tmov r3, #0\n\t"
+                     "mov r12, #0\n\tmov lr, #0\n\tcmp r0, #1"
+                     : : : "r0", "r1", "r2", "r3", "r12", "lr", "cc");
+}
+
+// Puts a different number in each register, and checks them again and again. Returns 1 if
+// they are always right.
+static int registers_stay_the_same(void)
+{
+    register int result __asm__("r0");
+    __asm__ volatile(
+        "mov r0, #10\n\tmov r1, #11\n\tmov r2, #12\n\tmov r3, #13\n\tmov r4, #14\n\t"
+        "mov r5, #15\n\tmov r6, #16\n\tmov r7, #17\n\tmov r8, #18\n\tmov r9, #19\n\t"
+        "mov r10, #20\n\tmov r11, #21\n\tmov r12, #22\n\tmov lr, #0x200000\n"
+        "1:\n\t"
+        "cmp r0, #10\n\tcmpeq r1, #11\n\tcmpeq r2, #12\n\tcmpeq r3, #13\n\t"
+        "cmpeq r4, #14\n\tcmpeq r5, #15\n\tcmpeq r6, #16\n\tcmpeq r7, #17\n\t"
+        "cmpeq r8, #18\n\tcmpeq r9, #19\n\tcmpeq r10, #20\n\tcmpeq r11, #21\n\t"
+        "cmpeq r12, #22\n\tbne 2f\n\t"
+        "subs lr, lr, #1\n\tbne 1b\n"
+        "2:\n\t"
+        "moveq r0, #1\n\tmovne r0, #0"
+        : "=r"(result) : : "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10",
+          "r11", "r12", "lr", "cc");
+    return result;
+}
+
 static void test_registers(void)
 {
-    set_action(SIGALRM, count_call, 0);
+    set_action(SIGALRM, change_registers, 0);
     set_alarm(10, 10);
-    uint32_t sum = 0, expected = 0;
-    double product = 1;
-    int rounds = 0;
-    while (calls < 20) {
-        for (uint32_t i = 0; i < 1000; i++)
-            sum += i * i ^ sum >> 3;
-        if (rounds++ == 0)
-            expected = sum;
-        product *= 1.5;
-        product /= 1.5;
-        if (sum != expected || product != 1)
-            break;
-        sum = 0;
-    }
+    int works = 1;
+    while (works && calls < 20)
+        works = registers_stay_the_same();
     set_alarm(0, 0);
-    CHECK(calls == 20 && rounds > 1);
+    CHECK(works && calls >= 20);
 }
 
 // Children

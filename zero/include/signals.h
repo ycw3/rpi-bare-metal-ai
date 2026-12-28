@@ -30,11 +30,11 @@ struct process;
 
 #define SIGNAL_COUNT 65 // they go from 1 to 64
 
-// Sends a signal to a process. Returns false if the process ignores it. Interrupts must be
-// blocked.
+// Sends a signal to a process. One of its threads will deal with it. Returns false if the
+// process ignores it. Interrupts must be blocked.
 bool signal_send(struct process *process, int signal);
 
-// Whether the current process has to deal with a signal before it does anything else.
+// Whether the current thread has to deal with a signal before it does anything else.
 bool signal_is_waiting(void);
 
 // Called on the way back to a program, with interrupts blocked. Makes the program call its

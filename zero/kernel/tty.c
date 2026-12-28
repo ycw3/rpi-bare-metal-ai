@@ -45,7 +45,7 @@ void tty_key_typed(char c)
     }
     if (keys_added - keys_taken < KEYS_SIZE) // if it's full, drop it
         keys[keys_added++ % KEYS_SIZE] = c;
-    process_wake(keys);
+    threads_wake(keys);
 }
 
 void tty_init(void)
@@ -69,7 +69,7 @@ static int get_key(void)
     int result = 0;
     uint32_t before = cpu_interrupts_block();
     while (!result && keys_added == keys_taken) {
-        if (!process_wait(keys))
+        if (!thread_wait(keys))
             result = -ERESTART;
     }
     if (!result)
@@ -121,7 +121,7 @@ int tty_read(char *buffer, size_t size)
 {
     uint32_t before = cpu_interrupts_block();
     while (busy) {
-        if (!process_wait(&busy)) {
+        if (!thread_wait(&busy)) {
             cpu_interrupts_restore(before);
             return -ERESTART;
         }
@@ -139,6 +139,6 @@ int tty_read(char *buffer, size_t size)
     line_used += count;
 
     busy = false;
-    process_wake(&busy);
+    threads_wake(&busy);
     return error ? error : (int)count;
 }

@@ -289,6 +289,30 @@ instruction that would never work.
 nothing until `count` changes. It still works, because the timer interrupts the loop a
 hundred times a second, and each time is an opportunity to deliver the signal.
 
+## Stage 13: threads
+
+**What it adds.** A program can do several things at the same time, all in the same memory.
+Everything that POSIX has for that works: mutexes, condition variables, semaphores,
+barriers, thread-local variables and cancelling.
+
+**Read it in this order**
+
+1. `struct thread` in `include/thread.h`, then `struct process` in `include/process.h`:
+   what used to be one structure is now two. Everything else follows from that.
+2. `kernel/thread.c`: switching and waiting, which are about threads.
+3. `sys_clone()` in `kernel/syscall.c`: a new thread is a few numbers and a kernel stack.
+4. `kernel/futex.c`: all that the kernel does for locks.
+5. `end_other_threads()` in `kernel/process.c`: ending a process is harder now.
+6. `read_and_wait()` in `kernel/file_calls.c`: what can go wrong when another thread runs
+   in the middle of a system call.
+
+**The idea to take away.** A process is a place, with memory and files. A thread is
+something that happens there. Taking a lock usually doesn't involve the kernel at all: it
+only gets involved when somebody has to wait.
+
+**Try it.** `ps` shows how many threads each process has. Take away the mutex in
+`add_carefully()` in `user/threadtest.c`, and see how many additions get lost.
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:
@@ -297,7 +321,7 @@ This is a useful part of POSIX, not all of it. The larger gaps:
 |---|---|
 | Stopping and continuing processes | Ctrl-Z, `fg` and `bg` |
 | Users and permissions | Everyone may do everything |
-| Threads, `poll`, `select`, sockets | Programs that use them build, but these calls fail |
+| `poll`, `select`, sockets | Programs that use them build, but these calls fail |
 | Memory shared between processes | `mmap` only gives a process memory of its own |
 | File times and inode numbers | `stat` reports 0 for them |
 | Terminal settings (`termios`) | No full-screen programs, such as editors |

@@ -30,7 +30,7 @@ static int pipe_read(struct file *file, void *buffer, size_t size)
             return 0; // nothing more will come: end of file
         if (file->flags & O_NONBLOCK)
             return -EAGAIN;
-        if (!process_wait(pipe))
+        if (!thread_wait(pipe))
             return -ERESTART;
     }
 
@@ -41,7 +41,7 @@ static int pipe_read(struct file *file, void *buffer, size_t size)
         pipe->start = (pipe->start + 1) % PIPE_SIZE;
     }
     pipe->count -= size;
-    process_wake(pipe); // there is room again
+    threads_wake(pipe); // there is room again
     return size;
 }
 
@@ -57,7 +57,7 @@ static int pipe_write(struct file *file, const void *buffer, size_t size)
         if (PIPE_SIZE - pipe->count < (size <= PIPE_SIZE ? size : 1)) {
             if (file->flags & O_NONBLOCK)
                 return done ? (int)done : -EAGAIN;
-            if (!process_wait(pipe))
+            if (!thread_wait(pipe))
                 return done ? (int)done : -ERESTART;
             continue; // the reader may be gone now
         }
@@ -66,7 +66,7 @@ static int pipe_write(struct file *file, const void *buffer, size_t size)
             pipe->data[end] = ((const uint8_t *)buffer)[done++];
             pipe->count++;
         }
-        process_wake(pipe); // there is something to read
+        threads_wake(pipe); // there is something to read
     }
     return size;
 }
@@ -94,7 +94,7 @@ static void pipe_close(struct file *file)
         pipe->has_writer = false;
 
     if (pipe->has_reader || pipe->has_writer)
-        process_wake(pipe); // the other end may be waiting for something from us
+        threads_wake(pipe); // the other end may be waiting for something from us
     else
         pipe_free(pipe);
 }

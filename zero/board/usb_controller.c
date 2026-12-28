@@ -143,7 +143,7 @@ bool usb_controller_init(void)
     change(USB_CORE_CONFIG, CORE_ULPI_SETTINGS | CORE_LINE_PULSING, 0);
     if (!mmio_wait(USB_RESET, RESET_BUS_IDLE, RESET_BUS_IDLE, TIMEOUT_US) || !reset(RESET_CORE))
         return false;
-    process_sleep_ms(100);
+    thread_sleep_ms(100);
 
     // The same port can also make the Pi act as a device that is plugged into another
     // computer. The plug of the adapter normally decides, but we only want to be the
@@ -153,7 +153,7 @@ bool usb_controller_init(void)
            CORE_FORCE_HOST);
     if (!mmio_wait(USB_CORE_STATUS, STATUS_IS_HOST, STATUS_IS_HOST, TIMEOUT_US))
         return false;
-    process_sleep_ms(50);
+    thread_sleep_ms(50);
 
     mmio_write(USB_BUS_CONFIG, BUS_USE_DMA | BUS_WAIT_FOR_WRITES);
     mmio_write(USB_POWER, 0); // don't save power by stopping the clock
@@ -178,11 +178,11 @@ bool usb_port_is_connected(void)
 
 bool usb_port_reset(enum usb_speed *speed)
 {
-    process_sleep_ms(100); // plugging in isn't instant: let the contacts settle
+    thread_sleep_ms(100); // plugging in isn't instant: let the contacts settle
     change_port(0, PORT_RESET);
-    process_sleep_ms(60);
+    thread_sleep_ms(60);
     change_port(PORT_RESET, 0);
-    process_sleep_ms(30); // it has this long to recover
+    thread_sleep_ms(30); // it has this long to recover
 
     uint32_t port = mmio_read(USB_PORT);
     if (!(port & PORT_ENABLED))
@@ -261,7 +261,7 @@ static int run_stage(const struct usb_device *device, bool in, uint32_t label, s
             return -ETIMEDOUT;
         }
         if (waited > 3000)
-            process_sleep_ms(1);
+            thread_sleep_ms(1);
     }
 
     if (events & EVENT_DONE) {
@@ -316,7 +316,7 @@ int usb_control(const struct usb_device *device, uint8_t type, uint8_t request,
     int result = -EIO;
     for (int attempt = 0; attempt < 3 && result == -EIO; attempt++) {
         if (attempt > 0)
-            process_sleep_ms(10);
+            thread_sleep_ms(10);
         result = try_control(device, &setup, data);
     }
     return result;

@@ -32,22 +32,68 @@ static bool is_ignored(const struct process *process, int signal)
 
 // Sending
 
+// Whether this thread would do something about a signal right away.
+static bool can_take(const struct thread *thread, int signal)
+{
+    return (~thread->blocked_signals | thread->awaited_signals) & BIT(signal);
+}
+
+static void wake_up(struct thread *thread)
+{
+    if (thread->state == THREAD_WAITING)
+        thread->state = THREAD_READY; // so that it finds out
+}
+
 bool signal_send(struct process *process, int signal)
 {
-    bool is_blocked = process->blocked_signals & BIT(signal);
-    // The program may change its mind about ignoring it before it stops blocking it.
-    if (is_ignored(process, signal) && !is_blocked)
+    // It doesn't matter which thread deals with it, but one that blocks it can't.
+    struct thread *thread = NULL;
+    while ((thread = thread_next(process, thread)) && !can_take(thread, signal))
+        ;
+    // If they all block it, the program may stop ignoring it before it stops blocking it.
+    if (thread && is_ignored(process, signal) && !(thread->awaited_signals & BIT(signal)))
         return false;
     process->pending_signals |= BIT(signal);
-    if (process->state == PROCESS_WAITING
-        && (!is_blocked || (process->awaited_signals & BIT(signal))))
-        process->state = PROCESS_READY; // so that it finds out
+    if (thread)
+        wake_up(thread);
     return true;
+}
+
+static void send_to_thread(struct thread *thread, int signal)
+{
+    if (is_ignored(thread->process, signal) && !(thread->blocked_signals & BIT(signal)))
+        return;
+    thread->pending_signals |= BIT(signal);
+    if (can_take(thread, signal))
+        wake_up(thread);
+}
+
+// All signals that have arrived for the current thread, or for any thread.
+static uint64_t pending_signals(void)
+{
+    return current_thread->pending_signals | current->pending_signals;
+}
+
+// From now on, this signal is being dealt with.
+static void take_signal(int signal)
+{
+    if (current_thread->pending_signals & BIT(signal))
+        current_thread->pending_signals &= ~BIT(signal);
+    else
+        current->pending_signals &= ~BIT(signal);
+}
+
+// Forgets a signal, as if it had never been sent.
+static void drop_signal(int signal)
+{
+    current->pending_signals &= ~BIT(signal);
+    for (struct thread *thread = NULL; (thread = thread_next(current, thread));)
+        thread->pending_signals &= ~BIT(signal);
 }
 
 bool signal_is_waiting(void)
 {
-    return current->pending_signals & ~current->blocked_signals;
+    return pending_signals() & ~current_thread->blocked_signals;
 }
 
 // Changes which signals have to wait. Those that don't any more, but are ignored, are
@@ -55,12 +101,12 @@ bool signal_is_waiting(void)
 static void set_blocked(uint64_t blocked)
 {
     uint32_t before = cpu_interrupts_block();
-    current->blocked_signals = blocked & ~UNSTOPPABLE;
-    uint64_t waiting = current->pending_signals & ~current->blocked_signals;
+    current_thread->blocked_signals = blocked & ~UNSTOPPABLE;
+    uint64_t waiting = pending_signals() & ~current_thread->blocked_signals;
     for (; waiting; waiting &= waiting - 1) {
         int signal = first_signal(waiting);
         if (is_ignored(current, signal))
-            current->pending_signals &= ~BIT(signal);
+            drop_signal(signal);
     }
     cpu_interrupts_restore(before);
 }
@@ -91,9 +137,9 @@ static void call_handler(struct trap_frame *frame, int signal, int reason, uintp
     saved.context.pc = frame->pc;
     saved.context.cpsr = frame->cpsr;
     saved.context.fault_address = address;
-    saved.context.blocked = current->in_sigsuspend ? current->blocked_before
-                                                   : current->blocked_signals;
-    current->in_sigsuspend = false;
+    saved.context.blocked = current_thread->in_sigsuspend ? current_thread->blocked_before
+                                                          : current_thread->blocked_signals;
+    current_thread->in_sigsuspend = false;
 
     uintptr_t sp = (frame->user_sp - sizeof saved) & ~7u;
     if (copy_to_program(sp, &saved, sizeof saved) < 0)
@@ -109,7 +155,7 @@ static void call_handler(struct trap_frame *frame, int signal, int reason, uintp
     frame->pc = action->handler & ~1u;
     frame->cpsr = CPSR_PROGRAM_START | (action->handler & 1 ? CPSR_THUMB : 0);
 
-    uint64_t blocked = current->blocked_signals | action->mask;
+    uint64_t blocked = current_thread->blocked_signals | action->mask;
     if (!(action->flags & SA_NODEFER))
         blocked |= BIT(signal);
     if (action->flags & SA_RESETHAND)
@@ -120,9 +166,9 @@ static void call_handler(struct trap_frame *frame, int signal, int reason, uintp
 void signals_handle(struct trap_frame *frame, bool was_interrupted)
 {
     while (signal_is_waiting()) {
-        int signal = first_signal(current->pending_signals & ~current->blocked_signals);
+        int signal = first_signal(pending_signals() & ~current_thread->blocked_signals);
         const struct signal_action *action = &current->signal_actions[signal];
-        current->pending_signals &= ~BIT(signal);
+        take_signal(signal);
         if (action->handler == SIG_DFL)
             process_end(signal);
 
@@ -140,7 +186,8 @@ void signals_handle(struct trap_frame *frame, bool was_interrupted)
 bool signal_fault(struct trap_frame *frame, int signal, int reason, uintptr_t address)
 {
     uint32_t handler = current->signal_actions[signal].handler;
-    if (handler == SIG_DFL || handler == SIG_IGN || (current->blocked_signals & BIT(signal)))
+    if (handler == SIG_DFL || handler == SIG_IGN
+        || (current_thread->blocked_signals & BIT(signal)))
         return false;
     call_handler(frame, signal, reason, address);
     return true;
@@ -174,6 +221,21 @@ void signals_forget_handlers(void)
 // System calls. The program says how large its sets of signals are, in case that changes
 // one day.
 
+int sys_tkill(int id, int signal)
+{
+    if (signal < 0 || signal >= SIGNAL_COUNT)
+        return -EINVAL;
+    struct thread *thread = thread_find(id);
+    if (!thread)
+        return -ESRCH;
+    if (signal != 0) {
+        uint32_t before = cpu_interrupts_block();
+        send_to_thread(thread, signal);
+        cpu_interrupts_restore(before);
+    }
+    return 0;
+}
+
 int sys_rt_sigaction(int signal, uintptr_t new_address, uintptr_t old_address, size_t set_size)
 {
     if (signal <= 0 || signal >= SIGNAL_COUNT || set_size != sizeof(uint64_t))
@@ -190,7 +252,7 @@ int sys_rt_sigaction(int signal, uintptr_t new_address, uintptr_t old_address, s
         uint32_t before = cpu_interrupts_block();
         *action = new;
         if (is_ignored(current, signal))
-            current->pending_signals &= ~BIT(signal);
+            drop_signal(signal);
         cpu_interrupts_restore(before);
     }
     return old_address ? copy_to_program(old_address, &old, sizeof old) : 0;
@@ -200,7 +262,7 @@ int sys_rt_sigprocmask(int how, uintptr_t new_address, uintptr_t old_address, si
 {
     if (set_size != sizeof(uint64_t))
         return -EINVAL;
-    uint64_t old = current->blocked_signals;
+    uint64_t old = current_thread->blocked_signals;
 
     if (new_address) {
         uint64_t new;
@@ -220,14 +282,14 @@ int sys_rt_sigpending(uintptr_t result, size_t set_size)
 {
     if (set_size != sizeof(uint64_t))
         return -EINVAL;
-    uint64_t pending = current->pending_signals & current->blocked_signals;
+    uint64_t pending = pending_signals() & current_thread->blocked_signals;
     return copy_to_program(result, &pending, sizeof pending);
 }
 
 // Waits until one of the program's functions has been called.
 int sys_pause(void)
 {
-    while (process_wait(&current->pending_signals))
+    while (thread_wait(&current->pending_signals)) // nothing but a signal ends this
         ;
     return -EINTR;
 }
@@ -242,8 +304,8 @@ int sys_rt_sigsuspend(uintptr_t set_address, size_t set_size)
         return -EINVAL;
     if (copy_from_program(&blocked, set_address, sizeof blocked) < 0)
         return -EFAULT;
-    current->blocked_before = current->blocked_signals;
-    current->in_sigsuspend = true; // until the function is called
+    current_thread->blocked_before = current_thread->blocked_signals;
+    current_thread->in_sigsuspend = true; // until the function is called
     set_blocked(blocked);
     return sys_pause();
 }
@@ -268,21 +330,21 @@ int sys_rt_sigtimedwait(uintptr_t set_address, uintptr_t info_address, uintptr_t
     uint32_t before = cpu_interrupts_block(); // some signals are sent by interrupts
     int result = 0;
     bool stop = false;
-    current->awaited_signals = set;
+    current_thread->awaited_signals = set;
     while (!result) {
-        uint64_t found = current->pending_signals & set & ~UNSTOPPABLE;
+        uint64_t found = pending_signals() & set & ~UNSTOPPABLE;
         if (found) {
             result = first_signal(found);
-            current->pending_signals &= ~BIT(result);
+            take_signal(result);
         } else if (stop) {
             result = -EINTR;
         } else if (end && timer_us() >= end) {
             result = -EAGAIN;
         } else {
-            stop = !process_wait_until(&current->pending_signals, end);
+            stop = !thread_wait_until(&current->pending_signals, end);
         }
     }
-    current->awaited_signals = 0;
+    current_thread->awaited_signals = 0;
     cpu_interrupts_restore(before);
 
     struct signal_info info = { .signal = result };

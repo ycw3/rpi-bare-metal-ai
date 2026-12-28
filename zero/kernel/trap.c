@@ -118,10 +118,8 @@ void trap_handler(struct trap_frame *frame, unsigned kind)
         handle_program_fault(frame, kind);
     }
 
-    // The kernel itself is never interrupted by another process. Switching happens
-    // here, on the way back to a program, or when a process has to wait.
-    if (from_program) {
-        process_before_resuming();
-        signals_handle(frame, was_interrupted);
-    }
+    // The kernel itself is never interrupted by another thread. Switching happens
+    // here, on the way back to a program, or when a thread has to wait.
+    if (from_program)
+        process_before_resuming(frame, was_interrupted);
 }

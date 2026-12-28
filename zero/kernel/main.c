@@ -28,7 +28,8 @@ static void tick(void)
     ticks++;
     if (ticks % TICKS_PER_BLINK == 0)
         led_set(ticks / TICKS_PER_BLINK % 2);
-    process_tick();
+    threads_tick();
+    processes_tick();
     keyboard_tick();
 }
 
@@ -79,5 +80,5 @@ void kernel_main(void)
     usb_start_watching();
     tty_init();
     timer_every(1000000 / TICKS_PER_SECOND, tick);
-    process_run();
+    threads_run();
 }

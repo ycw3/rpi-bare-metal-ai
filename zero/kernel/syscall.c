@@ -51,14 +51,45 @@ static int sys_execve(uintptr_t path_address, uintptr_t argv, uintptr_t environm
     return error;
 }
 
-// Linux's fork, with a choice of what the new process shares with this one, and a stack
-// for it. The C library uses it to run another program in system() and popen(). It asks to
-// share the memory until then, but only because that is faster, so a copy will do.
-static int sys_clone(unsigned flags, uint32_t stack, const struct trap_frame *frame)
+// Linux's fork, with a choice of what the new process shares with this one, and a stack for
+// it. The C library uses it for two things. One is to make a thread, which shares
+// everything. The other is to run another program in system() and popen(). It asks to share
+// the memory until then, but only because that is faster, so a copy will do.
+static int sys_clone(unsigned flags, uint32_t stack, uintptr_t id_address, uint32_t pointer,
+                     uintptr_t clear_at_end, const struct trap_frame *frame)
 {
-    if (flags & CLONE_THREAD)
+    if (!(flags & CLONE_THREAD))
+        return process_fork(frame, stack);
+    if ((flags & CLONE_ALL) != CLONE_ALL)
         return -EINVAL;
-    return process_fork(frame, stack);
+    if ((flags & CLONE_PARENT_SETTID) && !user_can_access(id_address, sizeof(int), true))
+        return -EFAULT;
+
+    struct trap_frame thread_frame = *frame;
+    thread_frame.r[0] = 0; // what clone() returns in the new thread
+    thread_frame.user_sp = stack;
+    struct thread *thread = thread_new(current, &thread_frame);
+    if (!thread)
+        return -EAGAIN;
+    thread->blocked_signals = current_thread->blocked_signals;
+    thread->pointer = flags & CLONE_SETTLS ? pointer : current_thread->pointer;
+    thread->clear_at_end = flags & CLONE_CHILD_CLEARTID ? clear_at_end : 0;
+    if (flags & CLONE_PARENT_SETTID)
+        copy_to_program(id_address, &thread->id, sizeof thread->id);
+    return thread->id;
+}
+
+static _Noreturn void sys_exit(int status)
+{
+    if (process_count_threads(current) > 1)
+        process_end_thread();
+    process_end((status & 0xFF) << 8);
+}
+
+static int sys_set_tid_address(uintptr_t address)
+{
+    current_thread->clear_at_end = address;
+    return current_thread->id;
 }
 
 static int sys_wait4(int pid, uintptr_t status_address, int options, uintptr_t usage)
@@ -86,7 +117,7 @@ static int sys_kill(int pid, int signal)
 // register that programs can read but only the kernel is supposed to change.
 static int sys_set_tls(uint32_t value)
 {
-    current->thread_pointer = value;
+    current_thread->pointer = value;
     cpu_set_thread_pointer(value);
     return 0;
 }
@@ -177,8 +208,8 @@ static int make_call(struct trap_frame *frame)
     case SYS_SETITIMER:       return sys_setitimer(r[0], r[1], r[2]);
     case SYS_GETITIMER:       return sys_getitimer(r[0], r[1]);
 
-    case SYS_KILL:
-    case SYS_TKILL:           return sys_kill(r[0], r[1]);
+    case SYS_KILL:            return sys_kill(r[0], r[1]);
+    case SYS_TKILL:           return sys_tkill(r[0], r[1]);
     case SYS_RT_SIGACTION:    return sys_rt_sigaction(r[0], r[1], r[2], r[3]);
     case SYS_RT_SIGPROCMASK:  return sys_rt_sigprocmask(r[0], r[1], r[2], r[3]);
     case SYS_RT_SIGPENDING:   return sys_rt_sigpending(r[0], r[1]);
@@ -186,14 +217,16 @@ static int make_call(struct trap_frame *frame)
     case SYS_RT_SIGTIMEDWAIT: return sys_rt_sigtimedwait(r[0], r[1], r[2], r[3]);
     case SYS_PAUSE:           return sys_pause();
 
-    case SYS_EXIT:
+    case SYS_EXIT:            sys_exit(r[0]);
     case SYS_EXIT_GROUP:      process_end((r[0] & 0xFF) << 8);
-    case SYS_GETPID:
-    case SYS_GETTID:
-    case SYS_SET_TID_ADDRESS: return current->pid;
+    case SYS_GETPID:          return current->pid;
+    case SYS_GETTID:          return current_thread->id;
+    case SYS_SET_TID_ADDRESS: return sys_set_tid_address(r[0]);
+    case SYS_FUTEX:           return sys_futex(r[0], r[1], r[2], r[3], r[4]);
+    case SYS_SCHED_YIELD:     thread_yield(); return 0;
     case SYS_GETPPID:         return current->parent ? current->parent->pid : 0;
     case SYS_FORK:            return process_fork(frame, 0);
-    case SYS_CLONE:           return sys_clone(r[0], r[1], frame);
+    case SYS_CLONE:           return sys_clone(r[0], r[1], r[2], r[3], r[4], frame);
     case SYS_EXECVE:          return sys_execve(r[0], r[1], r[2], frame);
     case SYS_WAIT4:           return sys_wait4(r[0], r[1], r[2], r[3]);
     case SYS_SETPGID:         return process_set_group(r[0], r[1]);

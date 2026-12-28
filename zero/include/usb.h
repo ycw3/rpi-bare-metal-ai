@@ -11,7 +11,7 @@
 // ---- For the rest of the kernel. See kernel/usb.c.
 
 // Starts USB, looks for a keyboard, and prints what it finds. Call this before
-// process_run().
+// threads_run().
 void usb_init(void);
 
 // Starts a kernel process that notices when something is plugged in or out.
