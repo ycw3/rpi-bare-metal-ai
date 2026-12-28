@@ -35,7 +35,8 @@ Run these from this directory:
 | `make test` | Boots it in QEMU, checks the serial output and screen, and tests `kprintf` |
 | `make debug` | Runs it in QEMU, paused; then use `make gdb` in a second terminal |
 | `make sdcard` | Collects the files for a real Pi in `build/sdcard/` |
-| `make docs` | Rebuilds the code walkthrough after the kernel changes |
+| `make where ADDR=0x...` | Shows which source line an address from a crash report is |
+| `make docs` | Rebuilds the code walkthrough |
 
 Type in the terminal, not in the QEMU window: the window acts as a USB keyboard,
 which the kernel can't read yet.

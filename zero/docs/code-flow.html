@@ -98,7 +98,7 @@ svg text{font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:14px;fill:va
 
 <header class="band top"><div class="in">
 <h1>From power-on to a letter on the screen</h1>
-<p>Pick a journey and step through it. Each step shows the exact lines that run, who called them, and what the Pi has done so far. The left and right arrow keys work too. The full source is <a href="https://github.com/ycw3/rpi-bare-metal-ai">on GitHub</a>.</p>
+<p>Pick a journey and step through it. Each step shows the exact lines that run, who called them, and what the Pi has done so far. The left and right arrow keys work too. This is the kernel's <a href="https://github.com/ycw3/rpi-bare-metal-ai/tree/8381026/zero">first version</a>, before it had processes. The <a href="https://github.com/ycw3/rpi-bare-metal-ai">current source</a> builds on it.</p>
 <div class="tabs" id="tabs"></div>
 </div></header>
 
@@ -195,6 +195,7 @@ bt</pre>
 #7  _start                   boot.S:32</pre>
 <p style="margin-top:14px">Stepping line by line will jump around a bit, because the compiler reorders and merges code to make it faster.</p></div>
 <div><h3>Change one thing, then run it</h3>
+<p>Line numbers are for the version on this page. Run <code>git checkout 8381026</code> to go back to it.</p>
 <ul>
 <li><b>Green text</b><code>screen.c</code> line <!--LINE kernel/screen.c #define FOREGROUND-->: change <code>0xFFD0D0D0u</code> to <code>0xFF40FF40u</code>. After the first <code>FF</code> come two digits each for red, green and blue.</li>
 <li><b>Cut the screen off</b><code>console.c</code> line <!--LINE kernel/console.c     screen_putc(c);-->: put <code>//</code> in front of <code>screen_putc(c);</code>. The text still arrives in your terminal, but the screen shows only the cursor.</li>

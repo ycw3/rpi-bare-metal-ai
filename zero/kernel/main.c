@@ -1,4 +1,5 @@
 #include "arch/cpu.h"
+#include "arch/trap.h"
 #include "console.h"
 #include "hal.h"
 #include "kprintf.h"
@@ -11,7 +12,9 @@ extern char __kernel_start[], __kernel_end[], __stack_bottom[], __stack_top[];
 
 static void echo(char c)
 {
-    if (c == '\r') // the Enter key
+    if (c == '!')
+        __builtin_trap(); // an instruction that is guaranteed to be undefined
+    else if (c == '\r') // the Enter key
         kprintf("\n");
     else if (c == '\b' || c == 0x7F) // Backspace, depending on the terminal
         kprintf("\b \b");
@@ -21,6 +24,7 @@ static void echo(char c)
 
 void kernel_main(void)
 {
+    trap_init(); // first, so that a crash anywhere below gets reported
     serial_init();
     led_init();
 
@@ -40,6 +44,7 @@ void kernel_main(void)
         kprintf("  screen  not available\n");
     kprintf("  uptime  %llu us\n", (unsigned long long)timer_us());
     kprintf("Ready. Text typed over the serial port appears here.\n");
+    kprintf("Type ! to crash on purpose.\n");
 
     bool led_on = false;
     uint64_t last_blink = timer_us();

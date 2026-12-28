@@ -17,3 +17,26 @@ static inline uint32_t cpu_id(void)
     __asm__("mrc p15, 0, %0, c0, c0, 0" : "=r"(id));
     return id;
 }
+
+// Why the last abort happened, and the address it was about. The first pair is
+// for reads and writes, the second for fetching instructions.
+static inline uint32_t cpu_data_fault_status(void)
+{
+    uint32_t status;
+    __asm__ volatile("mrc p15, 0, %0, c5, c0, 0" : "=r"(status));
+    return status;
+}
+
+static inline uint32_t cpu_data_fault_address(void)
+{
+    uint32_t address;
+    __asm__ volatile("mrc p15, 0, %0, c6, c0, 0" : "=r"(address));
+    return address;
+}
+
+static inline uint32_t cpu_fetch_fault_status(void)
+{
+    uint32_t status;
+    __asm__ volatile("mrc p15, 0, %0, c5, c0, 1" : "=r"(status));
+    return status;
+}

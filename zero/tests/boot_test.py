@@ -86,21 +86,26 @@ class Machine:
         self.process.stdin.flush()
 
     def wait_for(self, expected, start=0):
-        """Read serial output until `expected` appears at or after `start`."""
-        expected = expected.encode()
+        """Read serial output until `expected`, a string or a compiled regular
+        expression, appears at or after `start`. Returns the regular expression's
+        match."""
+        if isinstance(expected, str):
+            expected = re.compile(re.escape(expected))
+        pattern = re.compile(expected.pattern.encode())
         deadline = time.monotonic() + TIMEOUT_SECONDS
         stdout = self.process.stdout
-        while expected not in self.output[start:]:
+        while not (match := pattern.search(self.output, start)):
             remaining = deadline - time.monotonic()
             ready = remaining > 0 and select.select([stdout], [], [], remaining)[0]
             data = os.read(stdout.fileno(), 4096) if ready else b""
             if not data:
                 reason = "QEMU exited" if ready else "timed out"
                 sys.exit(
-                    f"FAIL: {reason} waiting for {expected!r}. Output so far:\n"
+                    f"FAIL: {reason} waiting for {expected.pattern!r}. Output so far:\n"
                     + self.output.decode(errors="replace")
                 )
             self.output += data
+        return match
 
     def expected_screen(self):
         """What a terminal of this size would show after the serial output."""
@@ -169,13 +174,14 @@ def test(machine, font):
     machine.wait_for("kernel  0x00008000 - ")
     machine.wait_for(f"screen  {size}, {machine.columns}x{machine.rows} characters")
     machine.wait_for("Ready.")
-    machine.wait_for("appears here.\r\n")
+    machine.wait_for("on purpose.\r\n")
     print("  ok: boot messages on the serial port")
     machine.check_screen(font, "same text on the screen")
 
     # Every character, then a line that wraps, then one that exactly fits.
     start = len(machine.output)
     everything = "".join(chr(c) for c in range(ord(" "), ord("~") + 1))
+    everything = everything.replace("!", "")  # that one is for later
     machine.type(everything + "\r")
     machine.type("w" * (machine.columns + 5) + "\r")
     machine.type("f" * machine.columns + "\rping\r")
@@ -186,6 +192,12 @@ def test(machine, font):
     machine.type("".join(f"line {i}\r" for i in range(machine.rows + 10)) + "end")
     machine.wait_for("end", start)
     machine.check_screen(font, "scrolling")
+
+    start = len(machine.output)
+    machine.type("!")
+    machine.wait_for("*** Kernel crash: undefined instruction 0xe7f000f0\r\n", start)
+    machine.wait_for(re.compile(r"make where ADDR=0x0000\w{4}\r\n"), start)
+    machine.check_screen(font, "crash report")
 
 
 def main():

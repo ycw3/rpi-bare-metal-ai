@@ -17,6 +17,8 @@ IMG   := $(BUILD)/kernel.img
 # -fno-tree-loop-distribute-patterns: stops GCC from turning the loop inside
 #   memset() into a call to memset().
 CPUFLAGS := -mcpu=arm1176jzf-s -marm -mfloat-abi=soft -mno-unaligned-access
+# The assembler files are run through the C preprocessor too, so they can share
+# headers with the C code.
 CFLAGS   := $(CPUFLAGS) -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding \
             -fno-tree-loop-distribute-patterns -I. -Iinclude -MMD -MP
 LDFLAGS  := $(CPUFLAGS) -nostdlib -static -T linker.ld -Wl,--build-id=none
@@ -24,7 +26,7 @@ LDFLAGS  := $(CPUFLAGS) -nostdlib -static -T linker.ld -Wl,--build-id=none
 SOURCES := $(wildcard arch/*.S board/*.c kernel/*.c)
 OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES))
 
-.PHONY: all run debug gdb test test-boot test-printf disasm sdcard docs clean help
+.PHONY: all run debug gdb test test-boot test-printf disasm sdcard docs where clean help
 
 all: $(IMG)
 
@@ -72,6 +74,10 @@ disasm: $(ELF)
 	$(CROSS)objdump -d -S $< > $(BUILD)/kernel.asm
 	@echo "Wrote $(BUILD)/kernel.asm"
 
+# Turns an address from a crash report into a line of source code.
+where: $(ELF)
+	$(CROSS)addr2line -f -p -e $< $(ADDR)
+
 # The Pi's own firmware, which loads kernel.img. It is closed source, so it is
 # downloaded rather than committed.
 FIRMWARE_TAG := 1.20260915
@@ -101,6 +107,7 @@ help:
 	@echo "make test     run all tests"
 	@echo "make debug    run it in QEMU, paused, waiting for 'make gdb'"
 	@echo "make disasm   write the annotated assembly to build/kernel.asm"
+	@echo "make where ADDR=0x8000   show the source line for a crash address"
 	@echo "make sdcard   collect the files for a real Pi in build/sdcard/"
 	@echo "make docs     rebuild the code walkthrough in ../docs/zero/"
 	@echo "make clean    delete build/"
