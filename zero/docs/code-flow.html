@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Step through how a bare-metal Raspberry Pi Zero W kernel boots, prints a letter and handles a key, with the exact source lines beside each step.">
+<title>Zero W code flow</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#16080d);--ink:light-dark(#1d0a11,#fbeef2);--berry:light-dark(#b01041,#8d0d35);--mist:light-dark(#fdeef2,#241018);--line:light-dark(#e6bfca,#573040);--mut:light-dark(#64434e,#d3b0bb);--acc:light-dark(#a30d3b,#ff92b0);--hl:light-dark(#ffd3df,#5e1833);--kw:light-dark(#a30d3b,#ff92b0);--cm:light-dark(#5b6068,#b3a7ad);--st:light-dark(#17632f,#93d9a8);--nu:light-dark(#1a4a9c,#a3c6ff);--pp:light-dark(#744500,#e8bd80);--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.in{max-width:1240px;margin:auto}
+h1,h2,h3{font-family:"IBM Plex Sans Condensed","Arial Narrow",sans-serif;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4.6vw,48px)}h2{font-size:clamp(28px,3.4vw,38px)}h3{font-size:22px;line-height:1.15}
+p{margin:0;max-width:68ch}h2+p{margin-top:10px}
+code,pre,.m{font-family:var(--mono)}code{font-size:.92em;overflow-wrap:anywhere}
+pre,.scroll{overflow-x:auto}pre{margin:0}
+a{color:var(--acc)}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;min-height:44px}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.top{background:var(--berry);color:#fff;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + clamp(24px,3vw,40px));padding-bottom:0}
+.top p{margin-top:8px}.top a{color:#fff}
+.top :focus-visible{outline-color:#fff}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:20px}
+.tabs button{background:#0003;color:#fff;padding:10px 14px;text-align:start;border-radius:10px 10px 0 0;font-weight:600;line-height:1.25}
+.tabs small{display:block;font-size:14px;font-weight:400;margin-top:2px}
+.tabs [aria-pressed=true]{background:var(--bg);color:var(--ink)}
+#tool{padding-top:20px}
+.grid{display:grid;gap:16px;grid-template-columns:270px minmax(0,1fr) 384px;grid-template-areas:"flow code say" "flow code pi";grid-template-rows:auto 1fr}
+.flow{grid-area:flow}.code{grid-area:code}.say{grid-area:say}.pi{grid-area:pi}
+.flow ol{list-style:none;margin:0;padding:0}
+.flow button{display:block;width:100%;text-align:start;background:none;padding:5px 8px;padding-inline-start:calc(var(--d)*16px + 10px);border-radius:6px;line-height:1.25;font-size:15px;background-image:repeating-linear-gradient(90deg,transparent 0 9px,var(--line) 9px 10px,transparent 10px 16px);background-size:calc(var(--d)*16px) 100%;background-repeat:no-repeat}
+.flow code{display:block;font-size:13px;color:var(--mut)}
+.flow [aria-current]{background-color:var(--berry);color:#fff}.flow [aria-current] code{color:#fff}
+.flow p{font-size:14px;color:var(--mut);margin:0 0 6px 10px}
+.code{border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;background:var(--mist);height:640px}
+.code header{display:flex;flex-wrap:wrap;gap:2px 12px;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--line);font-size:14px}
+.code pre{flex:1;overflow:auto;position:relative;font-size:13px;line-height:1.6;padding-block:8px}
+.code pre>div{display:inline-block;min-width:100%}
+.ln{display:block;white-space:pre;padding-inline-end:16px;opacity:.68}
+.ln i{display:inline-block;width:3.6em;padding-inline-end:1.1em;text-align:end;font-style:normal;color:var(--mut);user-select:none}
+.ln.on{background:var(--hl);opacity:1}
+.k{color:var(--kw)}.c{color:var(--cm)}.s{color:var(--st)}.n{color:var(--nu)}.p{color:var(--pp)}
+.nav{display:grid;grid-template-columns:auto auto 1fr;gap:8px;align-items:center;margin-bottom:12px}
+.nav button{background:var(--berry);color:#fff;padding:0 18px;border-radius:8px;font-weight:600}
+.nav button:disabled{background:var(--mist);color:var(--mut);cursor:default}
+.nav span{text-align:end;color:var(--mut);font-size:14px}
+.say p{margin-top:8px}
+.say{min-height:300px}
+.chain{display:flex;flex-wrap:wrap;gap:2px 6px;font:13px/1.6 var(--mono);margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.chain b{color:var(--acc);font-weight:600}.chain span:not(:last-child)::after{content:" \2192";color:var(--mut)}
+.pi canvas{display:block;width:100%;height:auto;background:#000;border:8px solid #2b2b2e;border-radius:8px}
+.pi figure{margin:0}.pi figcaption{font-size:14px;color:var(--mut);margin-top:6px}
+.pi dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:12px 0 0;font-size:14px;align-items:baseline}
+.pi dt{color:var(--mut)}.pi dd{margin:0}
+#led::before{content:"";display:inline-block;width:12px;height:12px;border-radius:50%;margin-inline-end:8px;vertical-align:-1px;background:light-dark(#c9c4c6,#54484d)}
+#led.on::before{background:#2fd158;box-shadow:0 0 8px #2fd158}
+#ser{font-family:var(--mono);font-size:13px;white-space:pre-wrap}
+.mist{background:var(--mist)}
+.mist svg{display:block;min-width:900px;width:100%;height:auto;margin-top:22px}
+svg text{font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:14px;fill:var(--ink)}svg .m{font-family:var(--mono);font-size:13.5px;font-weight:600}
+.lab{background:#0b0b0c;color:#eee}
+.lab .cols{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:28px;margin-top:24px;align-items:start}
+.lab p{color:#cfcfd2}.lab :focus-visible{outline-color:#ff92b0}
+.ctl{display:grid;gap:14px;width:190px}.ctl label{display:grid;gap:4px;font-size:14px;color:#cfcfd2}
+.ctl input[type=text]{width:88px;height:64px;font:600 34px var(--mono);text-align:center;background:#1c1c1f;color:#fff;border:2px solid #6b6b72;border-radius:8px}
+.ctl input[type=range]{height:44px;width:100%;accent-color:#ff5c86}
+.seg{display:flex;gap:4px}.seg button{flex:1;background:#1c1c1f;color:#fff;border-radius:8px;font-size:14px}.seg [aria-pressed=true]{background:#b01041}
+.gl{display:grid;grid-template-columns:auto auto auto;column-gap:14px;font:13px/22px var(--mono)}
+.gl i{display:inline-block;width:20px;height:20px;margin:1px;background:#1d1d20;vertical-align:top}.gl i.on{background:#d0d0d0}
+.gl span{color:#b9b9bf;white-space:pre}.gl span b{color:#ff92b0;font-weight:600}
+.math{display:grid;gap:14px}.math div{border-top:1px solid #3a3a40;padding-top:10px}.math b{display:block;font-weight:600}.math code{display:block;color:#cfcfd2;margin-top:2px}.math strong{color:#ff92b0;font-weight:600}
+.map{display:grid;margin-top:22px;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
+.map div{display:grid;grid-template-columns:112px 190px minmax(0,1fr);gap:4px 16px;padding:12px 16px;border-top:1px solid var(--line)}
+.map div:first-child{border:0}.map b{font-weight:600}.map .f{background:var(--hl)}.map .z{background:var(--mist)}.map .m{font-size:13.5px}
+.note{margin-top:14px;font-size:15px;color:var(--mut)}
+.try{background:var(--berry);color:#fff}
+.try a{color:#fff}.try .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;margin-top:24px}
+.try pre{background:#0006;border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.6;margin-top:10px}
+.try ul{list-style:none;margin:10px 0 0;padding:0}.try li{border-top:1px solid #fff5;padding-block:12px}.try li b{display:block;font-weight:600}
+.try .old{opacity:.8}
+@media(max-width:1079px){.grid{grid-template-columns:225px minmax(0,1fr) 290px;grid-template-areas:"say say pi" "flow code code";grid-template-rows:auto}.code{height:600px}.lab .cols{grid-template-columns:auto minmax(0,1fr)}.math{grid-column:1/-1}}
+@media(max-width:639px){.grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"say" "code" "pi" "flow"}.code{height:400px}.say{min-height:290px}.tabs button{padding:8px 10px;font-size:15px}.tabs small{display:none}.lab .cols,.try .two{grid-template-columns:minmax(0,1fr)}.ctl{width:auto}.map div{grid-template-columns:minmax(0,1fr) auto}.map div span:last-child{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+
+<header class="band top"><div class="in">
+<h1>From power-on to a letter on the screen</h1>
+<p>Pick a journey and step through it. Each step shows the exact lines that run, who called them, and what the Pi has done so far. The left and right arrow keys work too. The full source is <a href="https://github.com/ycw3/rpi-bare-metal-ai">on GitHub</a>.</p>
+<div class="tabs" id="tabs"></div>
+</div></header>
+
+<main>
+<section class="band" id="tool"><div class="in grid">
+<nav class="flow" aria-label="Steps"><p>Indented steps are called by the one above.</p><ol id="list"></ol></nav>
+<div class="code"><header><a id="file" href="#"></a><span id="where"></span></header><pre id="src" tabindex="0" aria-label="Source code"></pre></div>
+<div class="say"><div class="nav"><button id="prev">Back</button><button id="next">Next</button><span id="count"></span></div>
+<div aria-live="polite"><h3 id="title"></h3><p id="text"></p></div><div class="chain" id="chain" aria-label="Call chain"></div></div>
+<div class="pi"><figure><canvas id="scr" width="440" height="224" role="img"></canvas><figcaption>Top-left corner of the HDMI screen after this step</figcaption></figure>
+<dl><dt>LED</dt><dd id="led"></dd><dt>Serial sent</dt><dd id="ser"></dd></dl></div>
+</div></section>
+
+<section class="band mist"><div class="in">
+<h2>Only the drivers know it's a Zero W</h2>
+<p>Everything above the dashed line works the same on any board. It reaches the hardware through the functions in <code>include/hal.h</code>, so a Pi 5 port replaces what is below the line, plus the small CPU-specific <code>arch/</code> folder that holds <code>boot.S</code>. The one shortcut is the red arrow: once the driver has handed over the framebuffer, <code>screen.c</code> writes pixels straight into it.</p>
+<div class="scroll"><svg viewBox="0 0 1100 560" role="img" aria-label="Calls between the kernel files, the drivers and the hardware. All calls from kernel files to drivers cross hal.h, and screen.c also writes straight to the framebuffer.">
+<defs><marker id="ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--ink)"/></marker><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--acc)"/></marker></defs>
+<path d="M0 282H1100" stroke="var(--acc)" stroke-width="2" stroke-dasharray="7 6"/><text x="0" y="272" class="m" style="fill:var(--acc)">hal.h</text><text x="0" y="252">kernel/</text><text x="0" y="304">board/</text>
+<rect x="80" y="10" width="1000" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="580.0" y="30" text-anchor="middle" class="m">kernel_main()</text><text x="580.0" y="48" text-anchor="middle">main.c</text>
+<rect x="610" y="106" width="180" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="700.0" y="126" text-anchor="middle" class="m">kprintf()</text><text x="700.0" y="144" text-anchor="middle">printf.c</text>
+<rect x="610" y="206" width="180" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="700.0" y="226" text-anchor="middle" class="m">console_putc()</text><text x="700.0" y="244" text-anchor="middle">console.c</text>
+<rect x="900" y="206" width="180" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="990.0" y="226" text-anchor="middle" class="m">screen_putc()</text><text x="990.0" y="244" text-anchor="middle">screen.c</text>
+<rect x="80" y="330" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="155.0" y="350" text-anchor="middle" class="m">timer_us()</text><text x="155.0" y="368" text-anchor="middle">timer.c</text>
+<rect x="260" y="330" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="335.0" y="350" text-anchor="middle" class="m">led_set()</text><text x="335.0" y="368" text-anchor="middle">led.c, gpio.c</text>
+<rect x="440" y="330" width="190" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="535.0" y="350" text-anchor="middle" class="m">serial_*()</text><text x="535.0" y="368" text-anchor="middle">uart.c</text>
+<rect x="690" y="330" width="180" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="780.0" y="350" text-anchor="middle" class="m">framebuffer_init()</text><text x="780.0" y="368" text-anchor="middle">framebuffer.c</text>
+<rect x="80" y="490" width="150" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="155.0" y="510" text-anchor="middle" class="m">System timer</text><text x="155.0" y="528" text-anchor="middle">counts microseconds</text>
+<rect x="260" y="490" width="150" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="335.0" y="510" text-anchor="middle" class="m">GPIO 47</text><text x="335.0" y="528" text-anchor="middle">the LED</text>
+<rect x="440" y="490" width="190" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="535.0" y="510" text-anchor="middle" class="m">PL011 UART</text><text x="535.0" y="528" text-anchor="middle">header pins 8 and 10</text>
+<rect x="690" y="490" width="130" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="755.0" y="510" text-anchor="middle" class="m">GPU firmware</text><text x="755.0" y="528" text-anchor="middle">runs HDMI</text>
+<rect x="930" y="490" width="150" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="1005.0" y="510" text-anchor="middle" class="m">Framebuffer</text><text x="1005.0" y="528" text-anchor="middle">memory on display</text>
+<path d="M155 58V328" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="165" y="150" text-anchor="start">reads</text><text x="165" y="167" text-anchor="start">the time</text>
+<path d="M335 58V328" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="345" y="150" text-anchor="start">turns it</text><text x="345" y="167" text-anchor="start">on and off</text>
+<path d="M480 58V328" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="490" y="150" text-anchor="start">checks</text><text x="490" y="167" text-anchor="start">for a key</text>
+<path d="M700 58V104" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="710" y="86" text-anchor="start">text</text>
+<path d="M700 154V204" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="710" y="184" text-anchor="start">each character</text>
+<path d="M790 230H898" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="844" y="222" text-anchor="middle">then</text>
+<path d="M650 254V300H575V328" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="642" y="272" text-anchor="end">first</text>
+<path d="M900 246H840V328" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="850" y="272" text-anchor="start">once, at start</text>
+<path d="M155 378V488" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M335 378V488" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M535 378V488" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M755 378V488" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="765" y="424" text-anchor="start">mailbox.c</text><text x="765" y="441" text-anchor="start">asks for a screen</text>
+<path d="M820 514H928" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/><text x="874" y="506" text-anchor="middle">allocates</text>
+<path d="M1005 254V488" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/><text x="1017" y="400" text-anchor="start">draws</text><text x="1017" y="417" text-anchor="start">pixels</text>
+</svg></div>
+</div></section>
+
+<section class="band lab"><div class="in">
+<h2>How a character becomes pixels</h2>
+<p>This is <code>draw_cell()</code> doing its job. Each letter is 16 bytes in <code>font.c</code>, one per row, and each bit is one pixel. Type a character and move it around.</p>
+<div class="cols">
+<div class="ctl"><label for="ch">Character<input id="ch" type="text" maxlength="1" value="R" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<label for="col"><span id="colL"></span><input id="col" type="range" min="0" max="159" value="10"></label>
+<label for="row"><span id="rowL"></span><input id="row" type="range" min="0" max="44" value="2"></label>
+<div class="seg" id="seg"><button data-s="1" aria-pressed="true">720p</button><button data-s="2" aria-pressed="false">1080p</button></div></div>
+<div class="gl" id="gl"></div>
+<div class="math" id="math"></div>
+</div></div></section>
+
+<section class="band"><div class="in">
+<h2>Where everything sits in memory</h2>
+<p>The highlighted rows are the bytes in <code>kernel.img</code>. The two after them are not in the file, which is why <code>boot.S</code> has to zero one and point the stack register at the end of the other.</p>
+<div class="map">
+<div><span class="m">0x00000000</span><b>Below the kernel</b><span>Used by the firmware during boot. The kernel leaves it alone.</span></div>
+<div class="f"><span class="m">0x00008000</span><b>.text, 8,324 bytes</b><span>The code. <code>_start</code> is the first instruction, because <code>linker.ld</code> puts <code>.text.boot</code> first.</span></div>
+<div class="f"><span class="m">0x0000a084</span><b>.rodata, 1,867 bytes</b><span>Constants: the font and the text of every message.</span></div>
+<div class="f"><span class="m">0x0000b000</span><b>.data, 32 bytes</b><span>Variables that start with a value. Here, just the “what size is the display?” message.</span></div>
+<div class="z"><span class="m">0x0000b020</span><b>.bss, 16,276 bytes</b><span>Variables that start at zero. Nearly all of it is <code>cells</code>, the copy of the text on screen.</span></div>
+<div class="z"><span class="m">0x0000efb8</span><b>Stack, 16,384 bytes</b><span>Starts at the top, <code>0x00012fb8</code>, and grows down with each function call.</span></div>
+<div><span class="m">up to 512 MB</span><b>Free, then the GPU's share</b><span>The firmware keeps the top of memory for the GPU. The framebuffer is in there, at an address it picks.</span></div>
+<div><span class="m">0x20000000</span><b>Peripherals</b><span>Not memory at all. Writing here operates the hardware: <code>0x20201000</code> is the UART and <code>0x20200000</code> is the GPIO pins.</span></div>
+</div>
+<p class="note">Sizes are from a build with GCC 13. Other compiler versions give slightly different numbers.</p>
+</div></section>
+
+<section class="band try"><div class="in">
+<h2>Now make it yours</h2>
+<div class="two">
+<div><h3>Watch the calls happen</h3>
+<p>Run <code>make debug</code> in one terminal and <code>make gdb</code> in a second one. Then stop at the moment the letter R is printed:</p>
+<pre>break console_putc if c == 'R'
+continue
+bt</pre>
+<p style="margin-top:14px">The answer is the “Print one letter” journey, read from the bottom up. This is real output, shortened:</p>
+<pre>#0  console_putc (c=82 'R')  console.c:8
+#1  put                      printf.c:25
+#2  put_string               printf.c:50
+#3  format_output            printf.c:205
+#4  kvprintf                 printf.c:247
+#5  kprintf                  printf.c:255
+#6  kernel_main              main.c:31
+#7  _start                   boot.S:32</pre>
+<p style="margin-top:14px">Stepping line by line will jump around a bit, because the compiler reorders and merges code to make it faster.</p></div>
+<div><h3>Change one thing, then run it</h3>
+<ul>
+<li><b>Green text</b><code>screen.c</code> line <!--LINE kernel/screen.c #define FOREGROUND-->: change <code>0xFFD0D0D0u</code> to <code>0xFF40FF40u</code>. After the first <code>FF</code> come two digits each for red, green and blue.</li>
+<li><b>Cut the screen off</b><code>console.c</code> line <!--LINE kernel/console.c     screen_putc(c);-->: put <code>//</code> in front of <code>screen_putc(c);</code>. The text still arrives in your terminal, but the screen shows only the cursor.</li>
+<li><b>Giant letters</b><code>screen.c</code> line <!--LINE kernel/screen.c     scale = fb.height-->: replace it with <code>scale = 3;</code>. The number of columns and rows adjusts by itself.</li>
+<li><b>Faster blink</b><code>main.c</code> line <!--LINE kernel/main.c #define BLINK_INTERVAL_US-->: change <code>500000</code> to <code>100000</code>. You need the real board to see this one.</li>
+</ul>
+<p>Use <code>make run</code> to see each change. The first three make <code>make test</code> fail, because it checks for the original look. To throw away all your edits, run <code>git restore .</code></p></div>
+</div>
+<p style="margin-top:28px">Everything here happens in order, one call at a time, starting from <code>_start</code>. Exceptions and interrupts will add a second way in: the CPU will be able to stop at any instruction, jump to a handler, and come back.</p>
+<p style="margin-top:28px;font-size:14px">The screen font is <a href="https://github.com/fcambus/spleen">Spleen</a>, copyright (c) 2018-2026 Frederic Cambus, under the <a href="https://github.com/ycw3/rpi-bare-metal-ai/blob/main/zero/kernel/font.c">BSD 2-Clause license</a>.</p>
+</div></section>
+</main>
+
+<script>{
+const D=/*DATA*/;
+const $=id=>document.getElementById(id),esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const B=["","rpi-bare-metal-ai","  board   Raspberry Pi Zero W (BCM2835)","  cpu id  0x410fb767","  kernel  0x00008000 - 0x00012fb8 (44984 bytes)","  stack   0x0000efb8 - 0x00012fb8","  screen  1280x720 pixels, 160x45 characters","  uptime  8162 us","Ready. Text typed over the serial port appears here."];
+const bd=["","rpi-bare-metal-ai"],pre="  board   ",ready="appears here.\u21b5",KM='kernel_main';
+const P=[KM,'kprintf','kvprintf','format_output'],PS=[...P,'put_string','put','console_putc'],PD=[...PS,'screen_putc'];
+const J=[
+{id:'power-on',n:'Power on',s:'From the SD card to a running loop',steps:[
+{t:'The firmware loads the kernel',c:'config.txt',f:'sdcard/config.txt',l:[["# Read by the Pi's GPU firmware before it starts the kernel.", "kernel=kernel.img"]],d:0,q:[],m:['fw'],led:-1,x:'The GPU starts before the CPU does. It loads bootcode.bin from the card, then start.elf, which reads this file, copies kernel.img to address 0x8000 and starts the CPU there. None of this is our code.'},
+{t:'The linker put _start first',c:'linker.ld',f:'linker.ld',l:[["    . = 0x8000;", "    } :code"]],d:0,q:[],m:['fw'],led:-1,x:'The CPU simply runs whatever bytes are at 0x8000. So when the kernel is built, this script places everything from 0x8000 up, with the .text.boot section at the very front. boot.S puts _start in that section.'},
+{t:'The first instruction',c:'_start',f:'arch/boot.S',l:[["_start:", "    cpsid   if, #0x13               // supervisor mode, IRQ and FIQ masked"]],d:0,q:['_start'],m:['fw'],led:-1,x:'Puts the CPU in supervisor mode, which is allowed to do everything, and blocks interrupts. There are no interrupt handlers yet, so one arriving now would send the CPU into random memory.'},
+{t:'Turn on the instruction cache',c:'_start',f:'arch/boot.S',l:[["    mov     r0, #0", "    mcr     p15, 0, r0, c1, c0, 0"]],d:0,q:['_start'],m:['fw'],led:-1,x:'The CPU has a small, fast memory for instructions, but it starts switched off. The mcr and mrc instructions write and read the CPU\u2019s own settings. Without this, drawing text would be slow.'},
+{t:'Give C a stack',c:'_start',f:'arch/boot.S',l:["    ldr     sp, =__stack_top"],d:0,q:['_start'],m:['fw'],led:-1,x:'C functions keep return addresses and local variables on the stack, so C cannot run until the sp register points at some free memory. __stack_top comes from linker.ld, which set aside 16 KB.'},
+{t:'Zero the empty variables',c:'_start',f:'arch/boot.S',l:[["    ldr     r0, =__bss_start        // both ends are 4-byte aligned (linker.ld)", "    blo     1b"]],d:0,q:['_start'],m:['fw'],led:-1,x:'C promises that a static variable with no starting value is 0. Those variables live in .bss, which is not stored in kernel.img, so the memory holds leftovers. This loop writes zeros over it, 4 bytes at a time.'},
+{t:'Jump into C',c:'bl kernel_main',f:'arch/boot.S',l:[["    bl      kernel_main", "    b       2b"]],d:0,q:['_start'],m:['fw'],led:-1,x:'bl means \u201cbranch and link\u201d: jump there and remember where to come back to. kernel_main never returns, but if it did, the loop below would put the CPU to sleep instead of running off the end.'},
+{t:'Set up the serial port',c:'serial_init()',f:'board/uart.c',l:[["    for (unsigned pin = 30; pin <= 33; pin++)", "    gpio_set_pull(15, GPIO_PULL_UP); // idle level, so no cable means no noise"], ["    mmio_write(UART_LCRH, 0);        // disabling the FIFOs also empties them", "    mmio_write(UART_CR, CR_UARTEN | CR_TXE | CR_RXE);"]],d:1,q:[KM,'serial_init'],m:['fw'],led:-1,x:'First, connect header pins GPIO 14 and 15 to the UART and disconnect the Bluetooth chip. Then set the speed: 48,000,000 \u00f7 (16 \u00d7 115,200) is about 26 and 3/64, which go in two registers. Last, switch it on.'},
+{t:'Set up the LED',c:'led_init()',f:'board/led.c',l:[["void led_init(void)", "}"]],d:1,q:[KM,'led_init'],m:['fw'],led:0,x:'Chooses the \u201coff\u201d level first, then makes the pin an output, so the LED does not flash by accident. On the Zero W the wiring is inverted: a low pin lights the LED.'},
+{t:'Start the screen',c:'screen_init()',f:'kernel/screen.c',l:[["bool screen_init(struct screen_info *info)", "        return false;"]],d:1,q:[KM,'screen_init'],m:['fw'],led:0,x:'screen.c knows about text, not about the Pi. It asks the driver for a block of memory that appears on the display. If there is none, it returns false and the kernel carries on with only the serial port.'},
+{t:'Ask how big the display is',c:'framebuffer_init()',f:'board/framebuffer.c',l:[["    unsigned width, height;", "    get_display_size(&width, &height);"], ["    *width = FALLBACK_WIDTH;", "    }"]],d:2,q:[KM,'screen_init','framebuffer_init'],m:['fw'],led:0,x:'Only the GPU\u2019s firmware can talk to HDMI, so the kernel has to send it requests. The first one asks for the display\u2019s own size. If there is no useful answer, it uses 1280\u00d7720.'},
+{t:'Send a message to the GPU',c:'mailbox_call()',f:'board/mailbox.c',l:[["    // The low 4 bits of the address are always 0, so they carry the channel.", "    return message[1] == RESULT_OK;"]],d:3,q:[KM,'screen_init','framebuffer_init','mailbox_call'],m:['fw'],led:0,x:'The message is just an array in memory. The kernel writes its address to the mailbox register, then waits for the same address to come back. By then the firmware has written its answers over the message.'},
+{t:'Ask for a framebuffer',c:'framebuffer_init()',f:'board/framebuffer.c',l:[["    static volatile struct message message;", "    };"], ["    fb->pixels = (uint32_t *)CPU_ADDRESS(message.buffer.values[0]);", "    fb->stride = message.pitch.value / BYTES_PER_PIXEL;"]],d:2,q:[KM,'screen_init','framebuffer_init'],m:['blank'],led:0,x:'A second message sets the size and 32 bits per pixel, and asks for memory. The answer holds the address of the first pixel and the length of a row. From now on, writing to that memory changes the picture.'},
+{t:'Clear it and work out the grid',c:'screen_init()',f:'kernel/screen.c',l:[["    // Double the font at 1080p, where 8x16 pixels would be tiny.", "    draw_cursor(true);"]],d:1,q:[KM,'screen_init'],m:['',[]],cur:[0,0],led:0,x:'At 1280\u00d7720 with 8\u00d716 letters, there is room for 160 columns and 45 rows. Every pixel is painted black, every cell in the text copy is set to a space, and the cursor appears.'},
+{t:'Print the boot messages',c:'kprintf()',f:'kernel/main.c',l:[["    kprintf(\"\\nrpi-bare-metal-ai\\n\");", "    kprintf(\"Ready. Text typed over the serial port appears here.\\n\");"]],d:1,q:[KM,'kprintf'],m:['',B],cur:[0,9],led:0,ser:ready,x:'Now there is somewhere to print. Each of these calls formats some text and sends it to the serial port and the screen, one character at a time. The next journey follows a single letter through it.'},
+{t:'Loop forever',c:'for (;;)',f:'kernel/main.c',l:[["    bool led_on = false;", "    }"]],d:0,q:[KM],m:['',B],cur:[0,9],led:2,ser:ready,x:'There is no operating system to return to, so the kernel must never finish. It goes round this loop as fast as it can, checking for a key and checking the time.'}]},
+{id:'one-letter',n:'Print one letter',s:'The R in \u201cRaspberry Pi Zero W\u201d',steps:[
+{t:'Ask for a line of text',c:'kernel_main()',f:'kernel/main.c',l:["    kprintf(\"  board   %s\\n\", board_name);"],d:0,q:[KM],m:['',bd],cur:[0,2],led:0,ser:'rpi-bare-metal-ai\u21b5',x:'%s means \u201cput a string here\u201d. The string is board_name, from board/board.c. We will follow its first letter, R.'},
+{t:'Collect the arguments',c:'kprintf()',f:'kernel/printf.c',l:[["int kprintf(const char *format, ...)", "}"], ["int kvprintf(const char *format, va_list args)", "}"]],d:1,q:P.slice(0,3),m:['',bd],cur:[0,2],led:0,ser:'rpi-bare-metal-ai\u21b5',x:'The ... means any number of arguments, and va_list is how C walks through them. kvprintf then leaves the output buffer empty (NULL), which means \u201csend it to the console\u201d. ksnprintf shares all the same code but fills a buffer.'},
+{t:'Copy ordinary characters',c:'format_output()',f:'kernel/printf.c',l:[["    while (*format) {", "        }"]],d:2,q:P,m:['',[...bd,pre]],cur:[10,2],led:0,ser:pre,x:'Goes through the format one character at a time. Anything that is not a % is printed as it is. That covers \u201c  board   \u201d, so those 10 characters are already on screen.'},
+{t:'Understand the %s',c:'format_output()',f:'kernel/printf.c',l:[["        const char *start = format++; // to print it as is if we can't parse it", "        struct spec spec = { .precision = -1 };"], "        spec.width = parse_count(&format, &args);", ["        enum length length = parse_length(&format);", "        switch (*format) {"], ["        case 's':", "            break;"]],d:2,q:P,m:['',[...bd,pre]],cur:[10,2],led:0,ser:pre,x:'After a %, it looks for options such as a width or zero padding, then the letter that says what to print. For s, va_arg fetches the next argument: a pointer to \u201cRaspberry Pi\u2026\u201d.'},
+{t:'Walk through the string',c:'put_string()',f:'kernel/printf.c',l:[["    int length = 0;", "        put(out, s[i]);"]],d:3,q:PS.slice(0,5),m:['',[...bd,pre]],cur:[10,2],led:0,ser:pre,x:'Measures the string to know how much padding it needs (none here), then hands over each letter in turn. R is the first.'},
+{t:'Buffer or console?',c:'put()',f:'kernel/printf.c',l:[["static void put(struct output *out, char c)", "}"]],d:4,q:PS.slice(0,6),m:['',[...bd,pre]],cur:[10,2],led:0,ser:pre,x:'Every formatted character passes through here. The buffer is NULL, so the letter goes to console_putc.'},
+{t:'Send it both ways',c:'console_putc()',f:'kernel/console.c',l:[["void console_putc(char c)", "}"]],d:5,q:PS,m:['',[...bd,pre]],cur:[10,2],led:0,ser:pre,x:'The fork in the road: serial port first, then screen. That is why you see the same text in both places. If the screen code ever crashes, the letter has already gone out over serial.'},
+{t:'Wait for room, then send',c:'serial_putc()',f:'board/uart.c',l:[["static void send(char c)", "}"], ["void serial_putc(char c)", "}"]],d:6,q:[...PS,'serial_putc','send'],m:['',[...bd,pre]],cur:[10,2],led:0,ser:pre+'R',x:'The UART holds up to 16 waiting characters, and the CPU can fill it far faster than the cable empties it. So send() waits while the \u201cfull\u201d flag is set, then writes the letter to the data register.'},
+{t:'One write operates the hardware',c:'mmio_write()',f:'board/mmio.h',l:[["static inline void mmio_write(uint32_t addr, uint32_t value)", "}"]],d:7,q:[...PS,'serial_putc','send','mmio_write'],m:['',[...bd,pre]],cur:[10,2],led:0,ser:pre+'R',x:'Address 0x20201000 is not memory. It is wired to the UART, so storing 82 there sends an R down the cable. volatile stops the compiler from skipping the write because \u201cnobody reads it\u201d.'},
+{t:'Now the screen\u2019s turn',c:'screen_putc()',f:'kernel/screen.c',l:[["void screen_putc(char c)", "    draw_cursor(false);"], ["    default:", "    draw_cursor(true);"]],d:6,q:PD,m:['',[...bd,pre]],led:0,ser:pre+'R',x:'Hides the cursor, handles the character, then shows the cursor again. Newline, backspace and tab get special treatment. R is an ordinary letter, so it goes to the default case.'},
+{t:'Remember it and move along',c:'put_visible()',f:'kernel/screen.c',l:[["static void put_visible(char c)", "}"]],d:7,q:[...PD,'put_visible'],m:['',[...bd,pre]],led:0,ser:pre+'R',x:'Stores the R in cells, the kernel\u2019s own copy of the text on screen. Scrolling uses that copy later, because reading pixels back is slow. Then it draws the cell and moves the cursor one to the right.'},
+{t:'Paint the pixels',c:'draw_cell()',f:'kernel/screen.c',l:[["    const uint8_t *glyph = font_glyphs[cells[row][column] - FONT_FIRST];", "    }"]],d:8,q:[...PD,'put_visible','draw_cell'],m:['',[...bd,pre+'R']],led:0,ser:pre+'R',x:'Looks up the 16 bytes that describe an R, works out where column 10, row 2 starts in the framebuffer, and writes one color per pixel. The display picks it up by itself on its next refresh.'},
+{t:'Back up for the next letter',c:'put_string()',f:'kernel/printf.c',l:[["    for (int i = 0; i < length; i++)", "        put(out, s[i]);"]],d:3,q:PS.slice(0,5),m:['',[...bd,pre+'R']],cur:[11,2],led:0,ser:pre+'R',x:'Each function returns to the one that called it, until we are back in this loop. Now i is 1, and the letter a makes the same trip.'}]},
+{id:'press-a-key',n:'Press a key',s:'And what makes the LED blink',steps:[
+{t:'Any keys?',c:'kernel_main()',f:'kernel/main.c',l:[["    for (;;) {", "            echo((char)c);"]],d:0,q:[KM],m:['',B],cur:[0,9],led:0,ser:ready,x:'The kernel keeps asking whether something has arrived. This is called polling. It is simple, but the CPU is always busy, and anything slow in the loop delays everything else.'},
+{t:'Usually not',c:'serial_try_getc()',f:'board/uart.c',l:[["int serial_try_getc(void)", "        return -1;"]],d:1,q:[KM,'serial_try_getc'],m:['',B],cur:[0,9],led:0,ser:ready,x:'The UART collects incoming characters by itself. If its \u201creceive empty\u201d flag is set, there is nothing to read, so return \u22121 straight away. \u201ctry\u201d in the name means it never waits.'},
+{t:'You press h',c:'serial_try_getc()',f:'board/uart.c',l:[["    uint32_t data = mmio_read(UART_DR);", "    return data & 0xFF;"]],d:1,q:[KM,'serial_try_getc'],m:['',B],cur:[0,9],led:0,ser:ready,x:'Now the flag is clear. Reading the data register takes the letter out of the UART. The extra bits say whether it arrived damaged, and damaged characters are dropped.'},
+{t:'Send it back',c:'echo()',f:'kernel/main.c',l:[["static void echo(char c)", "}"]],d:1,q:[KM,'echo'],m:['',B],cur:[0,9],led:0,ser:ready,x:'Your terminal does not show what you type; the kernel has to send it back. Enter arrives as \\r and becomes a new line. Backspace becomes three characters: step back, print a space over the letter, step back again.'},
+{t:'Print it like any letter',c:'console_putc()',f:'kernel/console.c',l:[["void console_putc(char c)", "}"]],d:2,q:[KM,'echo','console_putc'],m:['',[...B,'h']],cur:[1,9],led:0,ser:ready+'h',x:'From here it is the \u201cPrint one letter\u201d journey again, without the formatting: out through the serial port, then onto the screen.'},
+{t:'When the screen is full',c:'scroll()',f:'kernel/screen.c',l:[["static void new_line(void)", "}"], ["static void scroll(void)", "}"]],d:3,q:[KM,'echo','kprintf','\u2026','new_line','scroll'],m:['',[...B.slice(1),'h','line 1','line 2','line 3','line 4','line 5']],led:0,ser:'line 35\u21b5',x:'Keep typing lines, and the last row fills up. Every line then moves up one, and the top one is lost. Only characters that differ from what is already there get redrawn, which saves a lot of work.'},
+{t:'Is it time to blink?',c:'kernel_main()',f:'kernel/main.c',l:[["        if (timer_us() - last_blink >= BLINK_INTERVAL_US) {", "        }"]],d:0,q:[KM],m:['',[...B,'h']],cur:[1,9],led:0,ser:ready+'h',x:'Compares the time now with the last blink. Adding 500,000 to last_blink, rather than setting it to the current time, stops small delays from adding up.'},
+{t:'Read the clock',c:'timer_us()',f:'board/timer.c',l:[["    uint32_t high, low;", "    return ((uint64_t)high << 32) | low;"]],d:1,q:[KM,'timer_us'],m:['',[...B,'h']],cur:[1,9],led:0,ser:ready+'h',x:'The chip counts microseconds in 64 bits, but can only be read 32 at a time. If the low half rolls over between the two reads, the answer would be wrong by over an hour, so it checks and tries again.'},
+{t:'Switch the LED',c:'led_set()',f:'board/led.c',l:[["void led_set(bool on)", "}"]],d:1,q:[KM,'led_set'],m:['',[...B,'h']],cur:[1,9],led:0,ser:ready+'h',x:'The !on is the inverted wiring again: to turn the LED on, drive the pin low. This is the only place in the kernel that has to know that.'},
+{t:'Change the pin',c:'gpio_write()',f:'board/gpio.c',l:[["void gpio_write(unsigned pin, bool high)", "}"]],d:2,q:[KM,'led_set','gpio_write'],m:['',[...B,'h']],cur:[1,9],led:1,ser:ready+'h',x:'There are separate registers for \u201cdrive high\u201d and \u201cdrive low\u201d. Writing a 1 to bit 15 of the second one lowers GPIO 47 and leaves every other pin alone. Then back to the top of the loop.'}]}];
+
+const KW=/^(static|void|const|char|int|unsigned|long|short|bool|if|else|while|for|do|return|switch|case|default|break|continue|struct|enum|extern|volatile|inline|true|false|sizeof|uint8_t|uint32_t|uint64_t|size_t|va_list|KEEP|ALIGN|ENTRY|SECTIONS|PHDRS|cpsid|mov|mcr|mrc|orr|ldr|cmp|strlo|blo|bl|b)$/;
+const cache={};
+function paint(f){
+ if(cache[f])return cache[f];
+ const hash=f.endsWith('.txt'),re=hash?/(#.*)/g:/(\/\*[\s\S]*?\*\/|\/\/.*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(^[ \t]*#[ \t]*\w+)|(\b0x[0-9A-Fa-f]+\w*|\b\d+\w*)|([A-Za-z_]\w*)/gm;
+ let o='',i=0;const src=D.src[f],w=(c,s)=>s.split('\n').map(x=>`<span class="${c}">${esc(x)}</span>`).join('\n');
+ for(const m of src.matchAll(re)){o+=esc(src.slice(i,m.index));i=m.index+m[0].length;
+  const c=m[1]?'c':m[2]?'s':m[3]?'p':m[4]?'n':KW.test(m[0])?'k':'';o+=c?w(c,m[0]):esc(m[0])}
+ return cache[f]=(o+esc(src.slice(i))).replace(/\n$/,'').split('\n')}
+
+const cv=$('scr'),cx=cv.getContext('2d'),glyph=(ch,y)=>parseInt(D.font[ch.charCodeAt()-32].substr(y*2,2),16);
+function screen(s){
+ cx.fillStyle='#000';cx.fillRect(0,0,440,224);
+ const say=t=>{cx.fillStyle='#a9a9ad';cx.font='16px "IBM Plex Sans",system-ui,sans-serif';cx.textAlign='center';cx.fillText(t,220,118)};
+ if(s.m[0]=='fw'){say('Still the firmware\u2019s start-up picture');return}
+ if(s.m[0]=='blank'){say('Our memory now, but not cleared yet');return}
+ const cell=(ch,x,y,inv)=>{for(let r=0;r<16;r++){const v=glyph(ch,r);for(let b=0;b<8;b++)if(!!(v>>(7-b)&1)!=inv)cx.fillRect(x*8+b,y*16+r,1,1)}};
+ cx.fillStyle='#d0d0d0';
+ s.m[1].slice(0,14).forEach((t,y)=>[...t].forEach((ch,x)=>cell(ch,x,y,false)));
+ if(s.cur)cell(' ',s.cur[0],s.cur[1],true);
+}
+let j=0,k=0,lit=false;
+function led(){const v=J[j].steps[k].led,on=v==1||v==2&&lit;$('led').className=on?'on':'';$('led').textContent=v<0?'Still up to the firmware':v==2?'Blinking, twice a second on and off':v?'On':'Off'}
+function show(focus){
+ const S=J[j].steps,s=S[k];
+ document.querySelectorAll('#tabs button').forEach((b,i)=>b.setAttribute('aria-pressed',i==j));
+ $('list').innerHTML=S.map((s,i)=>`<li><button data-i="${i}" style="--d:${s.d}"${i==k?' aria-current="step"':''}>${esc(s.t)}<code>${esc(s.c)}</code></button></li>`).join('');
+ if(focus)$('list').children[k].firstChild.focus({preventScroll:true});
+ $('count').textContent=`Step ${k+1} of ${S.length}`;$('prev').disabled=!k&&!j;$('next').disabled=k==S.length-1&&j==J.length-1;
+ $('next').textContent=k==S.length-1&&j<J.length-1?'Next journey':'Next';
+ $('title').textContent=s.t;$('text').textContent=s.x;
+ $('chain').innerHTML=s.q.map((q,i)=>i==s.q.length-1?`<span><b>${esc(q)}</b></span>`:`<span>${esc(q)}</span>`).join('')||'<span>Before our code runs</span>';
+ const first=s.l[0][0],last=s.l[0][1];
+ $('file').textContent='zero/'+s.f;$('file').href=`https://github.com/ycw3/rpi-bare-metal-ai/blob/${D.sha}/zero/${s.f}#L${first}-L${last}`;
+ $('where').textContent='Line'+(s.l.length==1&&first==last?' ':'s ')+s.l.map(([a,b])=>a==b?a:a+'\u2013'+b).join(', ');
+ const pre=$('src');
+ pre.innerHTML='<div>'+paint(s.f).map((t,i)=>`<span class="ln${s.l.some(([a,b])=>i+1>=a&&i+1<=b)?' on':''}"><i>${i+1}</i>${t||' '}</span>`).join('')+'</div>';
+ const on=pre.querySelectorAll('.on'),top=on[0].offsetTop,span=on[on.length-1].offsetTop+20-top;
+ pre.scrollTop=top-Math.max(24,(pre.clientHeight-span)/2);pre.scrollLeft=0;
+ screen(s);cv.setAttribute('aria-label',s.m[1]?'The screen shows: '+s.m[1].join(' / '):'The kernel has not drawn anything yet');
+ $('ser').textContent=s.ser||'Nothing yet';led();
+}
+function go(n){const S=J[j].steps;if(n<0){if(!j)return;j--;k=J[j].steps.length-1}else if(n>=S.length){if(j==J.length-1)return;j++;k=0}else k=n;show()}
+$('tabs').innerHTML=J.map((x,i)=>`<button data-i="${i}">${esc(x.n)}<small>${esc(x.s)}</small></button>`).join('');
+$('tabs').onclick=e=>{const b=e.target.closest('button');if(b){j=+b.dataset.i;k=0;show();try{history.replaceState(null,'','#'+J[j].id)}catch{}}};
+$('list').onclick=e=>{const b=e.target.closest('button');if(b){k=+b.dataset.i;show(true)}};
+$('prev').onclick=()=>go(k-1);$('next').onclick=()=>go(k+1);
+addEventListener('keydown',e=>{if(e.target.matches('input,pre')||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key=='ArrowRight'){go(k+1);e.preventDefault()}if(e.key=='ArrowLeft'){go(k-1);e.preventDefault()}});
+const route=()=>{const i=J.findIndex(x=>'#'+x.id==location.hash);if(i>=0){j=i;k=0}show()};
+addEventListener('hashchange',route);
+setInterval(()=>{lit=!lit;if(J[j].steps[k].led==2)led()},500);
+
+let sc=1;
+function lab(){
+ const W=sc==1?1280:1920,C=W/8/sc,R=sc==1?45:33;
+ $('col').max=C-1;$('row').max=R-1;
+ let ch=$('ch').value||' ';if(ch<' '||ch>'~')ch='?';
+ const c=+$('col').value,r=+$('row').value,code=ch.charCodeAt(),f=n=>n.toLocaleString('en-US');
+ $('colL').textContent=`Column ${c}`;$('rowL').textContent=`Row ${r}`;
+ let h='';for(let y=0;y<16;y++){const v=glyph(ch,y),b=v.toString(2).padStart(8,'0');
+  h+=`<span>0x${v.toString(16).padStart(2,'0')}</span><span>${[...b].map(x=>x=='1'?'<b>1</b>':'0').join('')}</span><div>${[...b].map(x=>`<i${x=='1'?' class="on"':''}></i>`).join('')}</div>`}
+ $('gl').innerHTML=h;
+ const off=r*16*sc*W+c*8*sc;
+ $('math').innerHTML=`<div><b>Which letter?</b><code>font_glyphs['${esc(ch)}' - ' ']</code><code>${code} - 32 = <strong>entry ${code-32}</strong></code></div>
+<div><b>Where does it start?</b><code>row * 16 * scale * stride + column * 8 * scale</code><code>${r} * 16 * ${sc} * ${W} + ${c} * 8 * ${sc} = <strong>pixel ${f(off)}</strong></code></div>
+<div><b>Which address is that?</b><code>fb.pixels + ${f(off)} pixels of 4 bytes = <strong>${f(off*4)} bytes in</strong></code></div>
+<div><b>How many writes?</b><code>8 * 16${sc>1?' * 2 * 2':''} = <strong>${128*sc*sc} pixels</strong></code>${sc>1?'<p style="margin-top:6px">At 1080p the font is doubled, so each square on the left becomes a 2\u00d72 block.</p>':''}</div>`;
+}
+for(const id of['ch','col','row'])$(id).addEventListener('input',lab);
+$('ch').addEventListener('focus',e=>e.target.select());
+$('seg').onclick=e=>{const b=e.target.closest('button');if(!b)return;sc=+b.dataset.s;for(const x of $('seg').children)x.setAttribute('aria-pressed',x==b);lab()};
+lab();route();
+if(document.fonts)document.fonts.ready.then(()=>screen(J[j].steps[k]));
+}</script>
+</body>
+</html>

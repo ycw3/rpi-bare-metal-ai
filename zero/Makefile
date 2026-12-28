@@ -24,7 +24,7 @@ LDFLAGS  := $(CPUFLAGS) -nostdlib -static -T linker.ld -Wl,--build-id=none
 SOURCES := $(wildcard arch/*.S board/*.c kernel/*.c)
 OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES))
 
-.PHONY: all run debug gdb test test-boot test-printf disasm sdcard clean help
+.PHONY: all run debug gdb test test-boot test-printf disasm sdcard docs clean help
 
 all: $(IMG)
 
@@ -88,6 +88,10 @@ sdcard: $(IMG) $(FIRMWARE)
 	cp $(IMG) $(FIRMWARE) sdcard/config.txt $(BUILD)/sdcard/
 	@echo "Copy everything in $(BUILD)/sdcard/ to a FAT32 SD card."
 
+# The code walkthrough, served by GitHub Pages from ../docs.
+docs:
+	$(PYTHON) docs/build.py
+
 clean:
 	rm -rf $(BUILD)
 
@@ -98,6 +102,7 @@ help:
 	@echo "make debug    run it in QEMU, paused, waiting for 'make gdb'"
 	@echo "make disasm   write the annotated assembly to build/kernel.asm"
 	@echo "make sdcard   collect the files for a real Pi in build/sdcard/"
+	@echo "make docs     rebuild the code walkthrough in ../docs/zero/"
 	@echo "make clean    delete build/"
 
 -include $(OBJECTS:.o=.d)
