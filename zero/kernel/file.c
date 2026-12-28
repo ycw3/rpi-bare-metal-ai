@@ -39,17 +39,24 @@ static const struct filesystem *find_filesystem(const char *path, const char **r
     }
 }
 
+struct file *file_new(const struct file_operations *operations, int flags, void *data)
+{
+    for (struct file *file = files; file < files + MAX_OPEN_FILES; file++) {
+        if (file->users == 0) {
+            *file = (struct file){
+                .operations = operations, .users = 1, .flags = flags, .data = data,
+            };
+            return file;
+        }
+    }
+    return NULL;
+}
+
 int file_open(const char *path, int flags, struct file **result)
 {
-    struct file *file = files;
-    while (file < files + MAX_OPEN_FILES && file->users > 0)
-        file++;
-    if (file == files + MAX_OPEN_FILES)
+    struct file *file = file_new(NULL, flags, NULL);
+    if (!file)
         return -ENFILE;
-
-    memset(file, 0, sizeof *file);
-    file->flags = flags;
-    file->users = 1;
 
     const char *rest;
     int error = find_filesystem(path, &rest)->open(rest, flags, file);

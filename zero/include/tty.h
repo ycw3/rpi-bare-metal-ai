@@ -9,4 +9,9 @@ void tty_init(void);
 // Waits until the user presses Enter, showing what they type and letting them
 // correct it with Backspace. Returns 0, meaning "end of file", for Ctrl-D on an
 // empty line.
+//
+// Ctrl-C stops the processes in the foreground group. If they all ignore that, as a
+// shell does, it starts a new line instead, and the reader gets an empty one.
 int tty_read(char *buffer, size_t size);
+
+void tty_set_foreground(int group);

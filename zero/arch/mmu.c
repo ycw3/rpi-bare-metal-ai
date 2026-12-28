@@ -141,6 +141,28 @@ void *mmu_find(const uint32_t *table, uintptr_t address, bool for_writing)
     return (void *)PAGE_ROUND_DOWN(*entry);
 }
 
+bool mmu_table_copy(uint32_t *to, const uint32_t *from)
+{
+    for (uintptr_t mb = USER_START / MEGABYTE; mb < USER_END / MEGABYTE; mb++) {
+        if (!from[mb])
+            continue;
+        const uint32_t *second = (const uint32_t *)PAGE_ROUND_DOWN(from[mb]);
+        for (unsigned i = 0; i < MEGABYTE / PAGE_SIZE; i++) {
+            if (!second[i])
+                continue;
+            uint32_t *entry = find_entry(to, mb * MEGABYTE + i * PAGE_SIZE, true);
+            void *page = entry ? page_alloc() : NULL;
+            if (!page)
+                return false;
+            memcpy(page, (const void *)PAGE_ROUND_DOWN(second[i]), PAGE_SIZE);
+            cache_flush(page, PAGE_SIZE); // it may contain instructions
+            set_entry(entry, (uintptr_t)page | second[i] % PAGE_SIZE);
+        }
+    }
+    cpu_forget_instructions();
+    return true;
+}
+
 void mmu_table_clear(uint32_t *table)
 {
     for (uintptr_t mb = USER_START / MEGABYTE; mb < USER_END / MEGABYTE; mb++) {

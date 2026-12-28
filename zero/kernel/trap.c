@@ -5,6 +5,7 @@
 #include "kprintf.h"
 #include "panic.h"
 #include "process.h"
+#include "signals.h"
 #include "syscall.h"
 
 // The fault status register's explanation, in words.
@@ -81,11 +82,11 @@ void trap_handler(struct trap_frame *frame, unsigned kind)
         kprintf("\n%s[%d] was stopped: ", current->name, current->pid);
         print_cause(frame, kind);
         kprintf(" (at 0x%08lx)\n", (unsigned long)frame->pc);
-        process_exit(1);
+        process_end(kind == TRAP_UNDEFINED ? SIGILL : SIGSEGV);
     }
 
     // The kernel itself is never interrupted by another process. Switching happens
     // here, on the way back to a program, or when a process has to wait.
     if (from_program)
-        process_yield_if_due();
+        process_before_resuming();
 }

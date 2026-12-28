@@ -71,6 +71,9 @@ int file_remove(const char *path);
 int file_make_directory(const char *path);
 int file_rename(const char *from, const char *to);
 
+// Makes an open file that has no path. Returns NULL if too many files are open.
+struct file *file_new(const struct file_operations *operations, int flags, void *data);
+
 void file_share(struct file *file); // one more descriptor refers to it
 void file_close(struct file *file); // one fewer; really closes it after the last
 int file_read(struct file *file, void *buffer, size_t size);

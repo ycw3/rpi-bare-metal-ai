@@ -25,3 +25,17 @@
 #define SYS_RENAME         18 // (from, to)
 #define SYS_CHDIR          19 // (path)
 #define SYS_GETCWD         20 // (buffer, size) -> length of the path
+#define SYS_DUP2           21 // (fd, new fd) -> new fd
+#define SYS_PIPE           22 // (int fds[2])
+
+// Processes. Signals are in signals.h.
+#define SYS_FORK           30 // () -> pid of the child, or 0 in the child
+#define SYS_EXECUTE        31 // (path, argv, environment) only returns if it fails
+#define SYS_WAIT           32 // (pid, int *status, don't wait) -> pid
+#define SYS_GETPPID        33 // () -> pid of the parent
+#define SYS_KILL           34 // (pid, signal)
+#define SYS_IGNORE_SIGNAL  35 // (signal, ignore or not) -> how it was before
+#define SYS_SET_GROUP      36 // (pid, group)
+#define SYS_SET_FOREGROUND 37 // (group) which one Ctrl-C stops
+#define SYS_PROCESS_INFO   38 // (slot, struct process_info *info) -> 1, or 0 at the end
+#define SYS_FREE_PAGES     39 // () -> how many pages of memory are available

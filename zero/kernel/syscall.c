@@ -8,8 +8,12 @@
 #include "hal.h"
 #include "kerrno.h"
 #include "kstring.h"
+#include "pages.h"
+#include "pipe.h"
 #include "process.h"
+#include "signals.h"
 #include "syscalls.h"
+#include "tty.h"
 
 // Programs pass us addresses, and may pass wrong ones, by mistake or on purpose.
 // If we used them unchecked, any program could crash the kernel, or have it read
@@ -28,18 +32,23 @@ static bool user_can_access(uintptr_t start, size_t size, bool for_writing)
     return true;
 }
 
-// Copies a path from the program, and turns it into its absolute form.
-static int get_path(uintptr_t address, char *result)
+// Checks a string of up to max_size bytes, including the \0. Returns 0 if it's fine.
+static int check_string(uintptr_t address, size_t max_size)
 {
-    char path[PATH_SIZE];
-    for (size_t i = 0; i < sizeof path; i++) {
+    for (size_t i = 0; i < max_size; i++) {
         if (!user_can_access(address + i, 1, false))
             return -EFAULT;
-        path[i] = *(const char *)(address + i);
-        if (path[i] == '\0')
-            return path_resolve(current->directory, path, result);
+        if (*(const char *)(address + i) == '\0')
+            return 0;
     }
     return -ENAMETOOLONG;
+}
+
+// Turns a path from the program into its absolute form.
+static int get_path(uintptr_t address, char *result)
+{
+    int error = check_string(address, PATH_SIZE);
+    return error ? error : path_resolve(current->directory, (const char *)address, result);
 }
 
 static struct file *get_file(int fd)
@@ -67,6 +76,14 @@ static int sys_write(int fd, uintptr_t buffer, size_t size)
     return file_write(file, (const void *)buffer, size);
 }
 
+// Finds the lowest descriptor that is free, as POSIX promises, starting from this one.
+static int find_free_fd(int fd)
+{
+    while (fd < MAX_FDS && current->files[fd])
+        fd++;
+    return fd < MAX_FDS ? fd : -EMFILE;
+}
+
 static int sys_open(uintptr_t path_address, int flags)
 {
     char path[PATH_SIZE];
@@ -74,11 +91,9 @@ static int sys_open(uintptr_t path_address, int flags)
     if (error)
         return error;
 
-    int fd = 0; // POSIX promises the lowest number that is free
-    while (fd < MAX_FDS && current->files[fd])
-        fd++;
-    if (fd == MAX_FDS)
-        return -EMFILE;
+    int fd = find_free_fd(0);
+    if (fd < 0)
+        return fd;
     error = file_open(path, flags, &current->files[fd]);
     return error ? error : fd;
 }
@@ -172,6 +187,119 @@ static int sys_getcwd(uintptr_t buffer, size_t size)
     return length;
 }
 
+static int sys_dup2(int fd, int new_fd)
+{
+    struct file *file = get_file(fd);
+    if (!file || new_fd < 0 || new_fd >= MAX_FDS)
+        return -EBADF;
+    if (new_fd != fd) {
+        if (current->files[new_fd])
+            sys_close(new_fd);
+        file_share(file);
+        current->files[new_fd] = file;
+    }
+    return new_fd;
+}
+
+static int sys_pipe(uintptr_t result)
+{
+    if (!user_can_access(result, 2 * sizeof(int), true))
+        return -EFAULT;
+    int read_fd = find_free_fd(0);
+    int write_fd = read_fd < 0 ? read_fd : find_free_fd(read_fd + 1);
+    if (write_fd < 0)
+        return write_fd;
+
+    int error = pipe_create(&current->files[read_fd], &current->files[write_fd]);
+    if (error) {
+        current->files[read_fd] = current->files[write_fd] = NULL;
+        return error;
+    }
+    ((int *)result)[0] = read_fd;
+    ((int *)result)[1] = write_fd;
+    return 0;
+}
+
+// Copies a list of strings from the program: argv or the environment.
+static int add_arguments(struct arguments *arguments, uintptr_t list)
+{
+    for (;; list += sizeof(uintptr_t)) {
+        if (list % sizeof(uintptr_t) != 0 || !user_can_access(list, sizeof(uintptr_t), false))
+            return -EFAULT;
+        uintptr_t string = *(const uintptr_t *)list;
+        if (string == 0)
+            return arguments_end_list(arguments);
+
+        int error = check_string(string, PAGE_SIZE);
+        if (!error)
+            error = arguments_add(arguments, (const char *)string);
+        if (error)
+            return error == -ENAMETOOLONG ? -E2BIG : error;
+    }
+}
+
+static int sys_execute(uintptr_t path_address, uintptr_t argv, uintptr_t environment,
+                       struct trap_frame *frame)
+{
+    char path[PATH_SIZE];
+    int error = get_path(path_address, path);
+    if (error)
+        return error;
+
+    struct arguments arguments;
+    if (!arguments_init(&arguments))
+        return -ENOMEM;
+    error = add_arguments(&arguments, argv);
+    if (!error)
+        error = add_arguments(&arguments, environment);
+    if (!error)
+        error = process_execute(path, &arguments, frame);
+    if (error) {
+        arguments_free(&arguments);
+        return error;
+    }
+    return frame->r[0]; // the result goes into r0, which now holds argc
+}
+
+static int sys_wait(int pid, uintptr_t status_address, bool dont_wait)
+{
+    if (status_address && !user_can_access(status_address, sizeof(int), true))
+        return -EFAULT;
+    int status;
+    int result = process_wait_for_child(pid, &status, dont_wait);
+    if (result > 0 && status_address)
+        *(int *)status_address = status;
+    return result;
+}
+
+static int sys_kill(int pid, int signal)
+{
+    if (pid == -1)
+        return -EINVAL; // "everything", which we don't support
+    int result = process_signal(pid == 0 ? -current->group : pid, signal);
+    return result < 0 ? result : 0;
+}
+
+static int sys_ignore_signal(int signal, bool ignore)
+{
+    if (signal <= 0 || signal >= SIGNAL_COUNT || signal == SIGKILL)
+        return -EINVAL;
+    uint32_t bit = 1u << signal;
+    bool before = current->ignored_signals & bit;
+    if (ignore)
+        current->ignored_signals |= bit;
+    else
+        current->ignored_signals &= ~bit;
+    return before;
+}
+
+static int sys_process_info(unsigned slot, uintptr_t info)
+{
+    if (!user_can_access(info, sizeof(struct process_info), true))
+        return -EFAULT;
+    return process_get_info(slot, (struct process_info *)info);
+}
+
 static int sys_uptime(uintptr_t result)
 {
     if (!user_can_access(result, sizeof(uint64_t), true))
@@ -198,11 +326,11 @@ int system_call(struct trap_frame *frame)
     uint32_t *r = frame->r;
 
     switch (r[7]) {
-    case SYS_EXIT:   process_exit(r[0]);
+    case SYS_EXIT:   process_end((r[0] & 0xFF) << 8);
     case SYS_READ:   return sys_read(r[0], r[1], r[2]);
     case SYS_WRITE:  return sys_write(r[0], r[1], r[2]);
     case SYS_GETPID: return current->pid;
-    case SYS_SLEEP:  process_sleep_until(timer_us() + r[0] * 1000ull); return 0;
+    case SYS_SLEEP:  return process_sleep_until(timer_us() + r[0] * 1000ull);
     case SYS_UPTIME: return sys_uptime(r[0]);
     case SYS_CRASH:  return sys_crash(r[0]);
 
@@ -217,6 +345,19 @@ int system_call(struct trap_frame *frame)
     case SYS_RENAME:         return sys_rename(r[0], r[1]);
     case SYS_CHDIR:          return with_path(r[0], change_directory);
     case SYS_GETCWD:         return sys_getcwd(r[0], r[1]);
+    case SYS_DUP2:           return sys_dup2(r[0], r[1]);
+    case SYS_PIPE:           return sys_pipe(r[0]);
+
+    case SYS_FORK:           return process_fork(frame);
+    case SYS_EXECUTE:        return sys_execute(r[0], r[1], r[2], frame);
+    case SYS_WAIT:           return sys_wait(r[0], r[1], r[2]);
+    case SYS_GETPPID:        return current->parent ? current->parent->pid : 0;
+    case SYS_KILL:           return sys_kill(r[0], r[1]);
+    case SYS_IGNORE_SIGNAL:  return sys_ignore_signal(r[0], r[1]);
+    case SYS_SET_GROUP:      return process_set_group(r[0], r[1]);
+    case SYS_SET_FOREGROUND: tty_set_foreground(r[0]); return 0;
+    case SYS_PROCESS_INFO:   return sys_process_info(r[0], r[1]);
+    case SYS_FREE_PAGES:     return pages_available();
 
     default: return -ENOSYS;
     }

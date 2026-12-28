@@ -1,14 +1,10 @@
-// Talks to the user.
+// Asks for a name until there is no more input (Ctrl-D).
 
 #include <stdio.h>
 #include <unistd.h>
 
-#include "user.h"
-
 int main(void)
 {
-    sleep(1); // let the other programs finish talking first
-
     for (;;) {
         char name[256];
         printf("What is your name? ");
@@ -16,9 +12,6 @@ int main(void)
         if (length <= 0)
             break;
         name[length - 1] = '\0'; // replaces the \n
-
-        if (name[0] == '!') // for testing: !1, !2 and !3 crash the kernel
-            crash_kernel(name[1] - '0');
         printf("Hello, %s!\n", name);
     }
     printf("Goodbye!\n");

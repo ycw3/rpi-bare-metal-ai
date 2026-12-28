@@ -51,6 +51,11 @@ bool mmu_map(uint32_t *table, uintptr_t address, void *page, unsigned flags);
 // or NULL if there is none, or if for_writing is set and the program can't write it.
 void *mmu_find(const uint32_t *table, uintptr_t address, bool for_writing);
 
+// Copies all of the program's memory, with its permissions, into an empty table.
+// Returns false if there is no memory left, in which case part of it may have been
+// copied.
+bool mmu_table_copy(uint32_t *to, const uint32_t *from);
+
 // Frees all of the program's memory.
 void mmu_table_clear(uint32_t *table);
 

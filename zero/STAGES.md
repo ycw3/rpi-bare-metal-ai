@@ -139,3 +139,28 @@ four wires, or many blocks per command, makes it several times faster.
 **On the real Pi.** `/sd` is the card you booted from, and programs can change it.
 QEMU's SD card is much more forgiving than a real one, so use a card with nothing
 important on it.
+
+## Stage 7: fork, exec, wait, pipes and a shell
+
+**What it adds.** Processes can start other processes and connect them, which is all
+it takes to write a shell. The kernel starts only one program, `/bin/init`.
+
+**Read it in this order**
+
+1. `run_pipeline()` in `user/sh.c`: how a shell uses `fork`, `exec`, `dup2`, `pipe` and
+   `wait`. Everything else in this stage exists to make this function work.
+2. `process_fork()` and `process_execute()` in `kernel/process.c`.
+3. `process_end()` and `process_wait_for_child()`: why a process that has ended stays
+   around until its parent asks about it.
+4. `kernel/pipe.c`: two processes waiting for each other.
+5. `process_signal()`, and `add_key()` in `kernel/tty.c`: what Ctrl-C does.
+6. `user/init.c`: the ancestor of every process.
+
+**The idea to take away.** `fork` makes a copy of the process and `exec` replaces its
+program. They are separate so that the shell can change things in between, such as
+where the output goes. The program that is started never needs to know.
+
+**Try it.** Type `help` for the list of commands. Then add one: any `.c` file in
+`user/` becomes a program in `/bin`. `fork` copies all of the program's memory, though
+usually `exec` throws the copy away right after. Real systems copy a page only when
+one of the two writes to it. `mmu_table_copy()` is the place to start.

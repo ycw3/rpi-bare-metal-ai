@@ -19,12 +19,6 @@ extern char __kernel_start[], __kernel_end[], __stack_bottom[], __stack_top[];
 // An archive with the first files, which user/ramdisk.S puts inside the kernel.
 extern const char ramdisk_start[], ramdisk_end[];
 
-// What to run once the kernel is ready.
-static const char *const programs[] = {
-    "/bin/crash", "/bin/count", "/bin/count",
-    "/bin/files", "/bin/card",  "/bin/hello",
-};
-
 // Runs inside the timer interrupt.
 static void tick(void)
 {
@@ -73,11 +67,9 @@ void kernel_main(void)
 
     files_init();
     tar_unpack(ramdisk_start, ramdisk_end);
-    for (size_t i = 0; i < sizeof programs / sizeof programs[0]; i++) {
-        int pid = process_create(programs[i]);
-        if (pid < 0)
-            panic("could not start %s: error %d", programs[i], -pid);
-    }
+    int pid = process_start_first("/bin/init");
+    if (pid < 0)
+        panic("could not start /bin/init: error %d", -pid);
 
     tty_init();
     timer_every(1000000 / TICKS_PER_SECOND, tick);

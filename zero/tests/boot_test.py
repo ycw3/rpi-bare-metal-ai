@@ -21,7 +21,7 @@ import time
 TIMEOUT_SECONDS = 10
 DISPLAY_SIZES = [(640, 480), (1280, 720), (1920, 1080)]
 CURSOR = "\u2588"
-PROMPT = "What is your name? "
+PROMPT = "/$ "
 
 
 def load_font():
@@ -49,6 +49,7 @@ class Machine:
         self.directory = tempfile.TemporaryDirectory()
         self.screenshot_path = os.path.join(self.directory.name, "screen.ppm")
         self.output = bytearray()
+        self.position = 0  # how much of it the test has dealt with
 
         socket_path = os.path.join(self.directory.name, "qmp")
         self.process = subprocess.Popen(
@@ -92,16 +93,16 @@ class Machine:
         self.process.stdin.write(text.encode())
         self.process.stdin.flush()
 
-    def wait_for(self, expected, start=0):
+    def wait_for(self, expected):
         """Read serial output until `expected`, a string or a compiled regular
-        expression, appears at or after `start`. Returns the regular expression's
-        match."""
+        expression, appears after the end of what the last call found. Returns the
+        regular expression's match."""
         if isinstance(expected, str):
             expected = re.compile(re.escape(expected))
         pattern = re.compile(expected.pattern.encode())
         deadline = time.monotonic() + TIMEOUT_SECONDS
         stdout = self.process.stdout
-        while not (match := pattern.search(self.output, start)):
+        while not (match := pattern.search(self.output, self.position)):
             remaining = deadline - time.monotonic()
             ready = remaining > 0 and select.select([stdout], [], [], remaining)[0]
             data = os.read(stdout.fileno(), 4096) if ready else b""
@@ -112,6 +113,7 @@ class Machine:
                     + self.output.decode(errors="replace")
                 )
             self.output += data
+        self.position = match.end()
         return match
 
     def expected_screen(self):
@@ -170,7 +172,7 @@ class Machine:
         self.passed(what)
 
     def passed(self, what):
-        print(f"ok: {self.name}: {what}")
+        print(f"ok: {self.name}: {what}\n", end="")  # in one go, for the threads
 
     def stop(self):
         self.process.kill()
@@ -194,53 +196,169 @@ def test_display(machine, font):
     machine.wait_for(PROMPT)
     machine.check_screen(font, "boot messages")
 
-    # Every character, then a line that wraps, then one that exactly fits.
-    start = len(machine.output)
+    # cat repeats every line. Try every character, then a line that wraps, then one
+    # that exactly fits.
+    machine.type("cat\r")
     everything = "".join(chr(c) for c in range(ord(" "), ord("~") + 1))
     machine.type(everything + "\r")
     machine.type("w" * (machine.columns + 5) + "\r")
-    machine.type("f" * (machine.columns - len(PROMPT)) + "\rping\r")
-    machine.wait_for("Hello, ping!\r\n" + PROMPT, start)
+    machine.type("f" * machine.columns + "\rping\r")
+    machine.wait_for("ping\r\nping\r\n")
     machine.check_screen(font, "typed text and line wrapping")
 
-    start = len(machine.output)
     machine.type("".join(f"line {i}\r" for i in range(machine.rows)) + "end\r")
-    machine.wait_for("Hello, end!\r\n" + PROMPT, start)
+    machine.wait_for("end\r\nend\r\n")
     machine.check_screen(font, "scrolling")
 
 
-def test_programs(machine, font):
-    machine.wait_for("tried to read address 0x00008000: not allowed (at 0x4000")
-    machine.passed("a program can't read the kernel's memory")
+# What the shell should print for each command, exactly.
+SHELL = [
+    ("echo hello   world", "hello world\n"),
+    ("""echo "a  b" 'c $?' d\\ e""", "a  b c $? d e\n"),
+    ("nosuch", "nosuch: not found\n"),
+    ("echo $?", "127\n"),
+    ("cat /nosuch", "cat: /nosuch: error 2\n"),
+    ("echo $? ; echo $?", "1\n0\n"),
+    ("ls /", "dev/\nsd/\nbin/\ntmp/\nwelcome.txt\n"),
+    ("echo one > /tmp/a; echo two >> /tmp/a; cat /tmp/a", "one\ntwo\n"),
+    ("wc < /tmp/a", "      2       2       8\n"),
+    ("echo three > /tmp/a; cat < /tmp/a | cat | cat", "three\n"),
+    ("cat /nosuch | wc", "cat: /nosuch: error 2\n      0       0       0\n"),
+    ("echo echo from a script > /tmp/s; sh /tmp/s", "from a script\n"),
+    ("sh -c 'echo $?; exit 7'; echo $?", "0\n7\n"),
+    ("cd /tmp; ls; cd ..", "a\ns\n"),
+    ("cd /nosuch", "cd: /nosuch: error 2\n"),
+    ("ls |", "sh: a command is missing\n"),
+    ("| ls", "sh: a command is missing\n"),
+    ("nosuch; echo $?; ; echo no", "nosuch: not found\n127\nsh: a command is missing\n"),
+    ("echo >", "sh: a file name is missing after >\n"),
+    ("echo 'a", "sh: missing '\n"),
+    ("# nothing", ""),
+    ("echo no > /dev/null", ""),
+    # count is stopped as soon as it writes to a pipe that nobody reads.
+    ("count 1000 | echo done", "done\n"),
+]
 
+CRASHES = {
+    "crash": "tried to read address 0x00008000: not allowed",
+    "crash null": "tried to read address 0x00000000: nothing is mapped there",
+    "crash code": "tried to write address 0x4000",
+    "crash stack": "tried to run code at 0x7f",
+}
+
+
+def run_command(machine, command, expected):
+    machine.type(command + "\r")
+    machine.wait_for(f"{command}\n{expected}{PROMPT}".replace("\n", "\r\n"))
+
+
+def test_shell(machine, font):
     machine.wait_for(PROMPT)
-    counts = re.findall(rb"process (\d+) counts (\d+)", machine.output)
-    order = [pid for pid, _ in counts]
-    assert len(order) == 10 and order != sorted(order), counts
+    for command, expected in SHELL:
+        run_command(machine, command, expected)
+    machine.passed("commands")
+
+    for command, report in CRASHES.items():
+        machine.type(command + "\r")
+        machine.wait_for(report)
+        machine.wait_for(PROMPT)
+        run_command(machine, "echo $?", "139\n")  # 128 + SIGSEGV
+    machine.passed("programs that crash")
+
+
+def test_big_files(build, machine, font):
+    """Moves a file of many pages through pipes, files, and both filesystems."""
+    machine.wait_for(PROMPT)
+    size = os.path.getsize(os.path.join(build, "user/sh.elf"))
+    for path in ("/tmp/big", "/sd/big"):
+        run_command(machine, f"cat /bin/sh | cat | cat > {path}", "")
+        run_command(machine, f"cat {path} {path} > {path}2", "")
+        run_command(machine, f"ls -l {path} {path}2", "".join(
+            f"{name}:\n{length:8}  {name}\n"
+            for name, length in ((path, size), (path + "2", 2 * size))
+        ))
+    # The copy still works as a program.
+    run_command(machine, "/sd/big -c 'echo still works'", "still works\n")
+    machine.passed("big files")
+
+
+def test_control_keys(machine, font):
+    machine.wait_for(PROMPT)
+    # A program that is busy, one that is asleep, and one that is waiting for input.
+    for command in ("count 1000", "sleep 1000", "cat", "cat | cat"):
+        machine.type(command + "\r")
+        machine.wait_for(command + "\r\n")
+        time.sleep(0.3)
+        machine.type("\x03")
+        machine.wait_for("^C\r\n" + PROMPT)
+        run_command(machine, "echo $?", "130\n")  # 128 + SIGINT
+    machine.type("half a comm\x03")
+    machine.wait_for("half a comm^C\r\n" + PROMPT)
+    machine.passed("Ctrl-C")
+
+    machine.type("echo Bob\x7f\x7fen\r")
+    machine.wait_for("\r\nBen\r\n")
+    machine.passed("backspace")
+
+    machine.type("hello\r")
+    machine.wait_for("What is your name? ")
+    machine.type("\x04")
+    machine.wait_for("Goodbye!\r\n" + PROMPT)
+    machine.type("\x04")
+    machine.wait_for("exit\r\nThe shell has ended. Starting a new one.\r\n" + PROMPT)
+    machine.passed("end of input")
+
+
+def test_processes(machine, font):
+    machine.wait_for(PROMPT)
+    machine.type("count & count\r")
+    # The shell only reports the first one when it is about to show a prompt.
+    machine.wait_for(re.compile(r"counts 5\r\n[\s\S]*counts 5\r\n"))
+    machine.type("\r")
+    machine.wait_for("finished")
+    order = [pid for pid in re.findall(rb"process (\d+) counts", machine.output)]
+    assert len(order) == 10 and order != sorted(order), order
     machine.passed("programs take turns")
 
-    machine.type("Bob\x7f\x7fen\r")
-    machine.wait_for("Hello, Ben!\r\n")
-    machine.passed("backspace")
-    machine.type("\x04")
-    machine.wait_for("Goodbye!\r\n")
-    machine.passed("end of file")
+    machine.type("sleep 1000 &\r")
+    pid = machine.wait_for(re.compile(r"\[(\d+)\]\r\n"))[1].decode()
+    machine.type("ps\r")
+    machine.wait_for(re.compile(rf" {pid} +\d+ +{pid} waiting sleep\r\n"))
+    # It only ends when it gets its turn, and the shell only reports it when it is
+    # about to show a prompt. That can be this prompt or the next one.
+    machine.type(f"kill {pid}\r")
+    if not machine.wait_for(re.compile(rf"kill {pid}\r\n(.*finished\r\n)?/\$ "))[1]:
+        time.sleep(0.1)
+        machine.type("\r")
+        machine.wait_for(f"[{pid}] finished\r\n" + PROMPT)
+    machine.passed("background processes")
 
+    # A process whose parent has ended goes to init. Starting it also takes away its
+    # chance to be waited for by the shell.
+    machine.type("sh -c 'sleep 1 &'\r")
+    machine.wait_for(re.compile(r"\[\d+\]\r\n/\$ "))
+    time.sleep(1.2)
+    machine.type("ps\r")
+    listing = machine.wait_for(re.compile(r"  pid parent(.*\r\n)*/\$ "))[0]
+    assert b"sleep" not in listing, listing
+    machine.passed("orphans")
 
-FILES_OUTPUT = """\
-/ contains: dev/ sd/ bin/ tmp/ welcome.txt
-/welcome.txt: Welcome! This file was built into the kernel.
-/missing.txt: error 2
-/tmp/demo/notes.txt: Hello, file!
-notes.txt has 23 bytes
-. contains:
-"""
+    def available():
+        machine.type("free\r")
+        return machine.wait_for(re.compile(r"(\d+) pages of"))[1]
 
-
-def test_files(machine, font):
-    for line in FILES_OUTPUT.splitlines():
-        machine.wait_for(line + "\r\n")
-    machine.passed("files in memory")
+    before = available()
+    for i in range(20):
+        machine.type("cat /bin/sh | cat | wc; crash; nosuch; ls /bin > /tmp/x\r")
+        machine.wait_for("nosuch: not found\r\n" + PROMPT)
+    machine.type("count 1000 | cat\r")
+    machine.wait_for("counts 2\r\n")
+    machine.type("\x03")
+    machine.wait_for("^C\r\n" + PROMPT)
+    after = available()
+    # /tmp/x itself takes two pages: one that describes it and one for its contents.
+    assert int(before) - int(after) == 2, (before, after)
+    machine.passed("no memory leaks")
 
 
 def test_card(new_machine, build):
@@ -250,39 +368,67 @@ def test_card(new_machine, build):
         tool = os.path.join(build, "make_card")
         subprocess.check_call(
             [tool, "create", card, "readme.txt=user/card/readme.txt"]
+            + [f"bin/greet={build}/user/echo.elf"]
         )
         for count in ("1 time", "2 times"):
             with new_machine("SD card", card=card) as machine:
                 machine.wait_for("sd card mounted at /sd\r\n")
-                machine.wait_for("/sd contains: readme.txt")
+                machine.wait_for(PROMPT)
+                machine.type("card\r")
+                machine.wait_for("/sd contains: readme.txt bin/")
                 machine.wait_for(f"This program has run {count}\r\n")
+                machine.wait_for(PROMPT)
+                run_command(machine, "greet from the card", "from the card\n")
         printed = subprocess.check_output([tool, "print", card, "count.txt"])
         assert printed == b"2\n", printed
         machine.passed("files survive a restart")
+        machine.passed("programs run from the card")
 
     with new_machine("no SD card") as machine:
         machine.wait_for("sd card not available")
-        machine.wait_for("Can't open the SD card: error 19\r\n")
+        machine.wait_for(PROMPT)
+        run_command(machine, "ls /sd", "ls: /sd: error 19\n")
         machine.passed("reports it and carries on")
 
 
+def test_files(machine, font):
+    machine.wait_for(PROMPT)
+    run_command(machine, "files", """\
+/ contains: dev/ sd/ bin/ tmp/ welcome.txt
+/welcome.txt: Welcome! This file was built into the kernel.
+/missing.txt: error 2
+/tmp/demo/notes.txt: Hello, file!
+notes.txt has 23 bytes
+. contains:
+""")
+    machine.passed("files in memory")
+
+
 KERNEL_CRASHES = {
-    "!1": "undefined instruction 0xe7f000f0",
-    "!2": "tried to read address 0x00000000: nothing is mapped there",
-    "!3": re.compile(r"tried to write address 0x0000\w{4}: not allowed"),
+    "1": "undefined instruction 0xe7f000f0",
+    "2": "tried to read address 0x00000000: nothing is mapped there",
+    "3": re.compile(r"tried to write address 0x0000\w{4}: not allowed"),
 }
 
 
-def test_kernel_crash(keys):
+def test_kernel_crash(number):
     def test(machine, font):
         machine.wait_for(PROMPT)
-        machine.type(keys + "\r")
+        machine.type(f"crash kernel {number}\r")
         machine.wait_for("*** Kernel crash: ")
-        machine.wait_for(KERNEL_CRASHES[keys])
+        machine.wait_for(KERNEL_CRASHES[number])
         machine.wait_for(re.compile(r"make where ADDR=0x0000\w{4}\r\n"))
         machine.check_screen(font, "crash report")
 
     return test
+
+
+def test_with_card(new_machine, build, font):
+    with tempfile.TemporaryDirectory() as directory:
+        card = os.path.join(directory, "card.img")
+        subprocess.check_call([os.path.join(build, "make_card"), "create", card])
+        with new_machine("SD card and memory", card=card) as machine:
+            test_big_files(build, machine, font)
 
 
 def main():
@@ -302,11 +448,14 @@ def main():
             for width, height in DISPLAY_SIZES
         ]
         tests += [
-            pool.submit(run, test_kernel_crash(keys), f"kernel crash {keys}")
-            for keys in KERNEL_CRASHES
+            pool.submit(run, test_kernel_crash(number), f"kernel crash {number}")
+            for number in KERNEL_CRASHES
         ]
-        tests.append(pool.submit(run, test_programs, "programs"))
+        tests.append(pool.submit(run, test_shell, "shell"))
+        tests.append(pool.submit(run, test_control_keys, "control keys"))
+        tests.append(pool.submit(run, test_processes, "processes"))
         tests.append(pool.submit(run, test_files, "files"))
+        tests.append(pool.submit(test_with_card, new_machine, build, font))
         tests.append(pool.submit(test_card, new_machine, build))
         for test in tests:
             test.result()
