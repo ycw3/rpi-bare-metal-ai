@@ -45,6 +45,8 @@ trap_common:
     bl      trap_handler
     add     sp, sp, r4
 
+.global trap_return
+trap_return:
     // The same steps in reverse.
     cpsid   if
     ldmia   sp, {sp, lr}^

@@ -6,6 +6,7 @@ own font, and expects it to match everything the serial port printed.
 Usage: boot_test.py <QEMU command line>   ("make test-boot" fills it in)
 """
 
+import concurrent.futures
 import json
 import os
 import re
@@ -19,6 +20,7 @@ import time
 TIMEOUT_SECONDS = 10
 DISPLAY_SIZES = [(640, 480), (1280, 720), (1920, 1080)]
 CURSOR = "\u2588"
+PROMPT = "What is your name? "
 
 
 def load_font():
@@ -36,7 +38,8 @@ def load_font():
 
 
 class Machine:
-    def __init__(self, command, width, height):
+    def __init__(self, name, command, width, height):
+        self.name = name
         self.width, self.height = width, height
         self.scale = max(1, height // 540)
         self.columns = width // (8 * self.scale)
@@ -102,7 +105,7 @@ class Machine:
             if not data:
                 reason = "QEMU exited" if ready else "timed out"
                 sys.exit(
-                    f"FAIL: {reason} waiting for {expected.pattern!r}. Output so far:\n"
+                    f"FAIL: {self.name}: {reason} waiting for {expected.pattern!r}. Output so far:\n"
                     + self.output.decode(errors="replace")
                 )
             self.output += data
@@ -156,12 +159,15 @@ class Machine:
         while (actual := self.read_screen(font)) != expected:
             if time.monotonic() > deadline:
                 sys.exit(
-                    f"FAIL: {what}: the screen should show:\n"
+                    f"FAIL: {self.name}: {what}: the screen should show:\n"
                     + "\n".join(expected)
                     + "\n\nbut it shows:\n"
                     + "\n".join(actual)
                 )
-        print(f"  ok: {what}")
+        self.passed(what)
+
+    def passed(self, what):
+        print(f"ok: {self.name}: {what}")
 
     def stop(self):
         self.process.kill()
@@ -175,59 +181,82 @@ class Machine:
         self.stop()
 
 
-def test(machine, font):
+def test_display(machine, font):
     size = f"{machine.width}x{machine.height} pixels"
     machine.wait_for("rpi-bare-metal-ai\r\n")
     machine.wait_for("cpu id  0x410fb767\r\n")  # ARM1176JZF-S r0p7
     machine.wait_for("kernel  0x00008000 - ")
     machine.wait_for(f"screen  {size}, {machine.columns}x{machine.rows} characters")
-    machine.wait_for("Ready.")
-    machine.wait_for("on purpose.\r\n")
-    print("  ok: boot messages on the serial port")
-    machine.check_screen(font, "same text on the screen")
+    machine.wait_for(re.compile(r"mmu     on, \d+ pages available\r\n"))
+    machine.wait_for(PROMPT)
+    machine.check_screen(font, "boot messages")
 
     # Every character, then a line that wraps, then one that exactly fits.
     start = len(machine.output)
     everything = "".join(chr(c) for c in range(ord(" "), ord("~") + 1))
-    everything = everything.replace("!", "")  # that one crashes it
     machine.type(everything + "\r")
     machine.type("w" * (machine.columns + 5) + "\r")
-    machine.type("f" * machine.columns + "\rping\r")
-    machine.wait_for("ping\r\n", start)
+    machine.type("f" * (machine.columns - len(PROMPT)) + "\rping\r")
+    machine.wait_for("Hello, ping!\r\n" + PROMPT, start)
     machine.check_screen(font, "typed text and line wrapping")
 
     start = len(machine.output)
-    machine.type("".join(f"line {i}\r" for i in range(machine.rows + 10)) + "end")
-    machine.wait_for("end", start)
+    machine.type("".join(f"line {i}\r" for i in range(machine.rows)) + "end\r")
+    machine.wait_for("Hello, end!\r\n" + PROMPT, start)
     machine.check_screen(font, "scrolling")
 
 
-CRASHES = {
+def test_programs(machine, font):
+    machine.wait_for("tried to read address 0x00008000: not allowed (at 0x4000")
+    machine.passed("a program can't read the kernel's memory")
+
+    machine.wait_for(PROMPT)
+    counts = re.findall(rb"process (\d+) counts (\d+)", machine.output)
+    order = [pid for pid, _ in counts]
+    assert len(order) == 10 and order != sorted(order), counts
+    machine.passed("programs take turns")
+
+    machine.type("Bob\x7f\x7fen\r")
+    machine.wait_for("Hello, Ben!\r\n")
+    machine.passed("backspace")
+    machine.type("\x04")
+    machine.wait_for("Goodbye!\r\n")
+    machine.passed("end of file")
+
+
+KERNEL_CRASHES = {
     "!1": "undefined instruction 0xe7f000f0",
     "!2": "tried to read address 0x00000000: nothing is mapped there",
     "!3": re.compile(r"tried to write address 0x0000\w{4}: not allowed"),
 }
 
 
-def test_crashes(new_machine, font):
-    for keys, report in CRASHES.items():
-        with new_machine() as machine:
-            machine.wait_for("on purpose.\r\n")
-            machine.type(keys)
-            machine.wait_for("*** Kernel crash: ")
-            machine.wait_for(report)
-            machine.wait_for(re.compile(r"make where ADDR=0x0000\w{4}\r\n"))
-            machine.check_screen(font, f"crash report for {keys}")
+def test_kernel_crash(keys):
+    def test(machine, font):
+        machine.wait_for(PROMPT)
+        machine.type(keys + "\r")
+        machine.wait_for("*** Kernel crash: ")
+        machine.wait_for(KERNEL_CRASHES[keys])
+        machine.wait_for(re.compile(r"make where ADDR=0x0000\w{4}\r\n"))
+        machine.check_screen(font, "crash report")
+
+    return test
 
 
 def main():
     font = load_font()
-    for width, height in DISPLAY_SIZES:
-        print(f"{width}x{height} display:")
-        with Machine(sys.argv[1:], width, height) as machine:
+
+    def run(test, name, width=1280, height=720):
+        with Machine(name, sys.argv[1:], width, height) as machine:
             test(machine, font)
-    print("crashes:")
-    test_crashes(lambda: Machine(sys.argv[1:], *DISPLAY_SIZES[1]), font)
+
+    tests = [(test_display, f"{w}x{h} display", w, h) for w, h in DISPLAY_SIZES]
+    tests += [(test_programs, "programs")]
+    tests += [(test_kernel_crash(keys), f"kernel crash {keys}") for keys in KERNEL_CRASHES]
+
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        for finished in [pool.submit(run, *test) for test in tests]:
+            finished.result()
     print("PASS: boot test")
 
 

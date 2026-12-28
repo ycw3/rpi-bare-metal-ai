@@ -4,6 +4,8 @@
 #include "hal.h"
 #include "kprintf.h"
 #include "panic.h"
+#include "process.h"
+#include "syscall.h"
 
 // The fault status register's explanation, in words.
 static const char *fault_reason(uint32_t status)
@@ -53,16 +55,37 @@ static void print_registers(const struct trap_frame *frame)
             (unsigned long)frame->cpsr);
 }
 
-void trap_handler(struct trap_frame *frame, unsigned kind)
+static void report_kernel_crash(const struct trap_frame *frame, unsigned kind)
 {
-    if (kind == TRAP_INTERRUPT) {
-        interrupts_dispatch();
-        return;
-    }
-
     kprintf("\n*** Kernel crash: ");
     print_cause(frame, kind);
     print_registers(frame);
     kprintf("To see where: make where ADDR=0x%08lx\n", (unsigned long)frame->pc);
     halt();
+}
+
+void trap_handler(struct trap_frame *frame, unsigned kind)
+{
+    bool from_program = (frame->cpsr & MODE_MASK) == MODE_USER;
+
+    if (kind == TRAP_INTERRUPT) {
+        interrupts_dispatch();
+    } else if (!from_program) {
+        report_kernel_crash(frame, kind);
+    } else if (kind == TRAP_SYSTEM_CALL) {
+        cpu_interrupts_allow();
+        frame->r[0] = system_call(frame);
+        cpu_interrupts_block();
+    } else {
+        // Only this program is broken, so stop it and carry on.
+        kprintf("\n%s[%d] was stopped: ", current->name, current->pid);
+        print_cause(frame, kind);
+        kprintf(" (at 0x%08lx)\n", (unsigned long)frame->pc);
+        process_exit(1);
+    }
+
+    // The kernel itself is never interrupted by another process. Switching happens
+    // here, on the way back to a program, or when a process has to wait.
+    if (from_program)
+        process_yield_if_due();
 }

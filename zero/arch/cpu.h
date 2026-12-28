@@ -82,3 +82,19 @@ void cpu_wait_for_interrupt(void);
 
 // Turns on the MMU, using this translation table, and the data cache.
 void mmu_enable(uint32_t *table);
+
+// Switches to another translation table.
+void mmu_set_table(uint32_t *table);
+
+// The MMU remembers recent translations. This makes it look at the table again,
+// which is needed after removing or changing an entry, but not after adding one.
+void cpu_forget_translations(void);
+
+// Switches from one process's kernel stack to another's. It saves the registers on
+// the current stack, stores the stack pointer in *save_sp, and continues from
+// load_sp. The call "returns" when some later cpu_switch_stack() loads what this
+// one saved.
+void cpu_switch_stack(uint32_t **save_sp, uint32_t *load_sp);
+
+// What cpu_switch_stack() pushes: r3 to r11, and lr at the end.
+#define SWITCH_REGISTERS 10

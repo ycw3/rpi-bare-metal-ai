@@ -26,7 +26,7 @@ CFLAGS   := $(CPUFLAGS) -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding \
 LDFLAGS  := $(CPUFLAGS) -nostdlib -static -T linker.ld -Wl,--build-id=none
 
 SOURCES := $(wildcard arch/*.S arch/*.c board/*.c kernel/*.c)
-OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES))
+OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES)) $(BUILD)/user/programs.S.o
 
 .PHONY: all run debug gdb test test-boot test-printf disasm sdcard docs where clean help
 
@@ -76,6 +76,29 @@ disasm: $(ELF)
 	$(CROSS)objdump -d -S $< > $(BUILD)/kernel.asm
 	@echo "Wrote $(BUILD)/kernel.asm"
 
+# Programs. Each .c file in user/ is one. They are separate from the kernel: all they
+# share with it is the list of system calls. For now they also don't use the C
+# library, only its headers.
+PROGRAMS       := $(patsubst user/%.c,$(BUILD)/user/%.elf,$(wildcard user/*.c))
+USER_CFLAGS    := -mcpu=arm1176jzf-s -marm -mfloat-abi=soft -std=gnu11 -O2 -g \
+                  -Wall -Wextra -fno-builtin -Iinclude -Iuser/lib -MMD -MP
+USER_LIBRARY   := $(patsubst %,$(BUILD)/user/%.o,$(wildcard user/lib/*.S user/lib/*.c) \
+                  kernel/printf.c)
+
+$(BUILD)/user/%.elf: $(BUILD)/user/user/%.c.o $(USER_LIBRARY) user/program.ld
+	$(CROSS)gcc $(USER_CFLAGS) -nostdlib -static -T user/program.ld \
+		-Wl,--build-id=none -o $(@:.elf=.debug.elf) $< $(USER_LIBRARY) -lgcc
+	$(CROSS)strip -o $@ $(@:.elf=.debug.elf)
+
+$(BUILD)/user/%.o: % Makefile
+	@mkdir -p $(dir $@)
+	$(CROSS)gcc $(USER_CFLAGS) -c $< -o $@
+
+$(BUILD)/user/programs.S.o: user/programs.S $(PROGRAMS)
+	$(CROSS)gcc $(CFLAGS) -c $< -o $@
+
+.SECONDARY:
+
 # Turns an address from a crash report into a line of source code.
 where: $(ELF)
 	$(CROSS)addr2line -f -p -e $< $(ADDR)
@@ -114,4 +137,4 @@ help:
 	@echo "make docs     rebuild the code walkthrough in ../docs/zero/"
 	@echo "make clean    delete build/"
 
--include $(OBJECTS:.o=.d)
+-include $(OBJECTS:.o=.d) $(USER_LIBRARY:.o=.d) $(PROGRAMS:$(BUILD)/user/%.elf=$(BUILD)/user/user/%.c.d)

@@ -1,11 +1,13 @@
 #include "arch/cpu.h"
 #include "arch/mmu.h"
 #include "arch/trap.h"
-#include "console.h"
 #include "hal.h"
 #include "kprintf.h"
 #include "pages.h"
+#include "panic.h"
+#include "process.h"
 #include "screen.h"
+#include "tty.h"
 
 #define TICKS_PER_SECOND 100
 #define TICKS_PER_BLINK  (TICKS_PER_SECOND / 2)
@@ -13,31 +15,13 @@
 // Defined by linker.ld. Only their addresses mean anything.
 extern char __kernel_start[], __kernel_end[], __stack_bottom[], __stack_top[];
 
-void kernel_main(void);
-
-static void crash(char how)
-{
-    volatile uintptr_t address = how == '3' ? (uintptr_t)kernel_main : 0;
-
-    if (how == '1')
-        __builtin_trap(); // an instruction that is guaranteed to be undefined
-    else if (how == '2')
-        (void)*(volatile uint32_t *)address; // read through a null pointer
-    else if (how == '3')
-        *(volatile uint32_t *)address = 0; // overwrite the kernel's code
-}
-
-static void echo(char c)
-{
-    if (c == '!')
-        crash(console_getc());
-    else if (c == '\r') // the Enter key
-        kprintf("\n");
-    else if (c == '\b' || c == 0x7F) // Backspace, depending on the terminal
-        kprintf("\b \b");
-    else
-        console_putc(c);
-}
+// The programs, which user/programs.S puts inside the kernel.
+struct program {
+    const char *name;
+    const char *start, *end;
+};
+extern const struct program programs[];
+extern const struct program programs_end[];
 
 // Runs inside the timer interrupt.
 static void tick(void)
@@ -46,6 +30,7 @@ static void tick(void)
     ticks++;
     if (ticks % TICKS_PER_BLINK == 0)
         led_set(ticks / TICKS_PER_BLINK % 2);
+    process_tick();
 }
 
 void kernel_main(void)
@@ -77,13 +62,14 @@ void kernel_main(void)
     kprintf("  mmu     on, %u pages available\n", (unsigned)pages_available());
 
     kprintf("  uptime  %llu us\n", (unsigned long long)timer_us());
-    kprintf("Ready. Text typed over the serial port appears here.\n");
-    kprintf("Type !1, !2 or !3 to crash on purpose.\n");
 
-    console_init();
+    for (const struct program *p = programs; p < programs_end; p++) {
+        int pid = process_create(p->name, p->start, p->end - p->start);
+        if (pid < 0)
+            panic("could not start %s: error %d", p->name, -pid);
+    }
+
+    tty_init();
     timer_every(1000000 / TICKS_PER_SECOND, tick);
-    cpu_interrupts_allow();
-
-    for (;;)
-        echo(console_getc());
+    process_run();
 }

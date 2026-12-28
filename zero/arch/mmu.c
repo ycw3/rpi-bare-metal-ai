@@ -1,6 +1,9 @@
 #include "arch/mmu.h"
 
+#include "arch/cache.h"
 #include "arch/cpu.h"
+#include "kstring.h"
+#include "pages.h"
 #include "panic.h"
 
 // A translation table has an entry for each of the 4096 megabytes that a 32-bit
@@ -26,6 +29,8 @@
 #define PAGE_NO_EXECUTE (1u << 0)
 #define PAGE_KERNEL     (1u << 4) // the kernel may read and write
 #define PAGE_READ_ONLY  (1u << 9)
+#define PAGE_USER_READ  (2u << 4) // and the kernel may read and write
+#define PAGE_USER_WRITE (3u << 4)
 
 #define GPU_MEMORY_END 0x20000000u
 #define DEVICES_START  0x20000000u
@@ -35,7 +40,7 @@
 // different permissions.
 #define KERNEL_MEGABYTES 8
 
-static uint32_t kernel_table[4096] __attribute__((aligned(16384)));
+static uint32_t kernel_table[TABLE_ENTRIES] TABLE_ALIGNED;
 static uint32_t kernel_pages[KERNEL_MEGABYTES][256] __attribute__((aligned(1024)));
 
 // Defined by linker.ld.
@@ -76,4 +81,83 @@ void mmu_init(uintptr_t ram_end)
     map_sections(DEVICES_START, DEVICES_END, SECTION_DEVICE | SECTION_NO_EXECUTE);
 
     mmu_enable(kernel_table);
+}
+
+// The MMU reads tables straight from RAM, so every change has to be flushed from
+// the data cache before it counts.
+static void set_entry(uint32_t *entry, uint32_t value)
+{
+    *entry = value;
+    cache_flush(entry, sizeof *entry);
+}
+
+// Returns the second-level entry for an address, or NULL if there is no second
+// table. With create set, it adds one, and NULL means there is no memory left.
+//
+// A second table is 1 KB. Giving it a whole page wastes the rest, but keeps things
+// simple, and most programs need only two.
+static uint32_t *find_entry(uint32_t *table, uintptr_t address, bool create)
+{
+    uint32_t *first = &table[address / MEGABYTE];
+    if (!*first) {
+        void *page = create ? page_alloc() : NULL;
+        if (!page)
+            return NULL;
+        cache_flush(page, PAGE_SIZE);
+        set_entry(first, (uintptr_t)page | TABLE);
+    }
+    uint32_t *second = (uint32_t *)PAGE_ROUND_DOWN(*first);
+    return &second[address % MEGABYTE / PAGE_SIZE];
+}
+
+void mmu_table_init(uint32_t *table)
+{
+    memcpy(table, kernel_table, sizeof kernel_table);
+    cache_flush(table, sizeof kernel_table);
+}
+
+bool mmu_map(uint32_t *table, uintptr_t address, void *page, unsigned flags)
+{
+    uint32_t *entry = find_entry(table, address, true);
+    if (!entry)
+        return false;
+
+    set_entry(entry, (uintptr_t)page | PAGE | PAGE_CACHED
+                     | (flags & MAP_WRITE ? PAGE_USER_WRITE : PAGE_USER_READ)
+                     | (flags & MAP_EXECUTE ? 0 : PAGE_NO_EXECUTE));
+    return true;
+}
+
+void *mmu_find(const uint32_t *table, uintptr_t address, bool for_writing)
+{
+    if (address < USER_START || address >= USER_END)
+        return NULL;
+
+    uint32_t *entry = find_entry((uint32_t *)table, address, false);
+    if (!entry || !*entry)
+        return NULL;
+    if (for_writing && (*entry & PAGE_USER_WRITE) != PAGE_USER_WRITE)
+        return NULL;
+    return (void *)PAGE_ROUND_DOWN(*entry);
+}
+
+void mmu_table_clear(uint32_t *table)
+{
+    for (uintptr_t mb = USER_START / MEGABYTE; mb < USER_END / MEGABYTE; mb++) {
+        if (!table[mb])
+            continue;
+        uint32_t *second = (uint32_t *)PAGE_ROUND_DOWN(table[mb]);
+        for (unsigned i = 0; i < MEGABYTE / PAGE_SIZE; i++) {
+            if (second[i])
+                page_free((void *)PAGE_ROUND_DOWN(second[i]));
+        }
+        page_free(second);
+        set_entry(&table[mb], 0);
+    }
+    cpu_forget_translations();
+}
+
+void mmu_use(uint32_t *table)
+{
+    mmu_set_table(table ? table : kernel_table);
 }

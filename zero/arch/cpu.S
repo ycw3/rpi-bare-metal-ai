@@ -78,3 +78,33 @@ mmu_enable:
     mcr     p15, 0, r0, c7, c5, 4   // start using the new settings
 
     pop     {r4, pc}
+
+// void mmu_set_table(uint32_t *table)
+.global mmu_set_table
+mmu_set_table:
+    mov     r1, #0
+    mcr     p15, 0, r1, c7, c10, 4  // finish writing to memory first
+    mcr     p15, 0, r0, c2, c0, 0
+    // fall through: everything it remembers is about the old table
+
+// void cpu_forget_translations(void)
+.global cpu_forget_translations
+cpu_forget_translations:
+    mov     r1, #0
+    mcr     p15, 0, r1, c8, c7, 0   // address translations
+    mcr     p15, 0, r1, c7, c5, 6   // the branch predictor also works by address
+    mcr     p15, 0, r1, c7, c10, 4
+    mcr     p15, 0, r1, c7, c5, 4
+    bx      lr
+
+// void cpu_switch_stack(uint32_t **save_sp, uint32_t *load_sp)
+//
+// C functions only expect r4 to r11 and lr to survive a call, so those are all that
+// has to be kept. r3 is there to make it an even number, which keeps sp a multiple
+// of 8.
+.global cpu_switch_stack
+cpu_switch_stack:
+    push    {r3-r11, lr}
+    str     sp, [r0]
+    mov     sp, r1
+    pop     {r3-r11, pc}

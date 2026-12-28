@@ -68,3 +68,29 @@ Before this stage, neither was caught.
 so it can't show a missing flush, and it is less strict about how the MMU is turned
 on. If the kernel freezes after printing the `memory` line, the problem is in
 `mmu_init()`.
+
+## Stage 4: processes and system calls
+
+**What it adds.** Programs that are compiled separately from the kernel, run in user
+mode with memory of their own, and ask the kernel for everything else.
+
+**Read it in this order**
+
+1. `user/count.c`, then `write()` in `user/lib/syscalls.c`: a system call from the
+   program's side.
+2. `kernel/trap.c`, from `trap_handler()` down, then `kernel/syscall.c`: the same
+   call from the kernel's side.
+3. `arch/mmu.c`, from `set_entry()` down: a program's memory.
+4. `kernel/elf.c`: from a file to a program in memory.
+5. `kernel/process.c`, starting with `process_create()`, then `switch_to_next()`.
+6. `cpu_switch_stack` in `arch/cpu.S`: four instructions that change which process
+   is running.
+7. `kernel/tty.c`: waiting for a line of input while other processes run.
+
+**The idea to take away.** Every process has two stacks: one for the program, and one
+for when the kernel works on its behalf. Switching processes means switching kernel
+stacks. `process_create()` makes a new process by filling in a stack that looks as if
+it had been switched away from just before its first instruction.
+
+**Try it.** Change the address in `user/crash.c`: 0 is a null pointer, and writing to
+the address of `main` tries to change the program's own code.

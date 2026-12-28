@@ -2,6 +2,7 @@
 // physical memory it means and what is allowed there.
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define PAGE_SIZE 4096u
@@ -20,5 +21,38 @@
 //   up to ram_end             read and write, cached
 //   up to 0x20000000          the GPU's memory: read and write, not cached
 //   0x20000000  16 MB         devices
+//   0x40000000  1 GB          the running program (see below)
 //   the rest                  nothing
 void mmu_init(uintptr_t ram_end);
+
+// Programs. Each one has a translation table of its own. The kernel's part is the
+// same in all of them, and off limits while the program is running. The part from
+// USER_START to USER_END is the program's, so two programs can use the same address
+// for different memory.
+#define USER_START 0x40000000u
+#define USER_END   0x80000000u
+
+// A table has 4096 entries and has to start at a multiple of its size.
+#define TABLE_ENTRIES 4096
+#define TABLE_ALIGNED __attribute__((aligned(TABLE_ENTRIES * sizeof(uint32_t))))
+
+// What the program may do with a page. It can always read it.
+#define MAP_WRITE   1u
+#define MAP_EXECUTE 2u
+
+// Fills in the kernel's part and leaves the program's part empty.
+void mmu_table_init(uint32_t *table);
+
+// Makes a page from page_alloc() appear at this address in the program. Returns
+// false if there is no memory left.
+bool mmu_map(uint32_t *table, uintptr_t address, void *page, unsigned flags);
+
+// Returns where the kernel can find the page that the program sees at this address,
+// or NULL if there is none, or if for_writing is set and the program can't write it.
+void *mmu_find(const uint32_t *table, uintptr_t address, bool for_writing);
+
+// Frees all of the program's memory.
+void mmu_table_clear(uint32_t *table);
+
+// Switches to this table. NULL means only the kernel's part.
+void mmu_use(uint32_t *table);

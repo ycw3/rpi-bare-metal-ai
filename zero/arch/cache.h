@@ -16,3 +16,7 @@
 // line of its own and fill it to the end; otherwise, flushing it could overwrite
 // the device's changes with old data from a neighboring variable.
 void cache_flush(const volatile void *start, size_t size);
+
+// Call this after writing instructions to memory, and flushing them, but before
+// running them.
+void cpu_forget_instructions(void);

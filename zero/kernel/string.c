@@ -1,4 +1,4 @@
-// GCC may generate calls to these four even when the source never mentions them
+// GCC may generate calls to the first four even when the source never mentions them
 // (to copy a struct, for example), so every kernel has to provide them.
 
 #include "kstring.h"
@@ -65,4 +65,12 @@ int memcmp(const void *a, const void *b, size_t count)
             return *x - *y;
     }
     return 0;
+}
+
+void kstrlcpy(char *dest, const char *src, size_t size)
+{
+    size_t i = 0;
+    for (; i + 1 < size && src[i]; i++)
+        dest[i] = src[i];
+    dest[i] = '\0';
 }

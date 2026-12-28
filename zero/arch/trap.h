@@ -23,11 +23,25 @@ struct trap_frame {
     uint32_t cpsr;   // CPU mode and flags to resume with
 };
 
+// The CPU mode is in the low bits of cpsr.
+#define MODE_MASK 0x1Fu
+#define MODE_USER 0x10u
+
+// What cpsr should be when a program starts: user mode, with interrupts allowed.
+// Fast interrupts stay blocked, since we don't use them. So do "imprecise aborts",
+// late error reports from the hardware: one may be left over from before the kernel
+// started, and the first program would get the blame.
+#define CPSR_PROGRAM_START (MODE_USER | 1u << 6 | 1u << 8)
+
 // Tells the CPU where the vector table is.
 void trap_init(void);
 
 // Called by vectors.S for every trap. Defined in kernel/trap.c. Returning from it
 // resumes whatever the frame describes.
 void trap_handler(struct trap_frame *frame, unsigned kind);
+
+// Resumes the trap frame at the top of the stack. This is never called from C, but
+// a new process starts here, as if it were returning from a trap.
+void trap_return(void);
 
 #endif

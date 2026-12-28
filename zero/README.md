@@ -1,7 +1,8 @@
 # Raspberry Pi Zero W
 
-What works so far: booting to C, `kprintf` on the HDMI screen and serial port,
-input over the serial port, the microsecond timer, and a blinking activity LED.
+What works so far: running programs in memory of their own, taking turns, on top of
+a kernel that prints to the HDMI screen and the serial port. [STAGES.md](STAGES.md)
+explains how it was built, step by step.
 
 The [code walkthrough](https://ycw3.github.io/rpi-bare-metal-ai/zero/) shows how it all
 fits together, step by step.
