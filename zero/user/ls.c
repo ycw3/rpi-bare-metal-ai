@@ -14,7 +14,7 @@ static void print_entry(const char *path, const char *name)
 {
     struct stat info;
     if (stat(path, &info) < 0) {
-        dprintf(2, "ls: %s: error %d\n", path, errno);
+        fprintf(stderr, "ls: %s: %s\n", path, strerror(errno));
         return;
     }
     if (print_sizes)
@@ -26,7 +26,7 @@ static int list(const char *path)
 {
     struct stat info;
     if (stat(path, &info) < 0) {
-        dprintf(2, "ls: %s: error %d\n", path, errno);
+        fprintf(stderr, "ls: %s: %s\n", path, strerror(errno));
         return 1;
     }
     if (!S_ISDIR(info.st_mode)) {
@@ -36,17 +36,13 @@ static int list(const char *path)
 
     DIR *directory = opendir(path);
     if (!directory) {
-        dprintf(2, "ls: %s: error %d\n", path, errno);
+        fprintf(stderr, "ls: %s: %s\n", path, strerror(errno));
         return 1;
     }
     struct dirent *entry;
     while ((entry = readdir(directory))) {
-        static char full_path[512];
-        if (strlen(path) + 1 + strlen(entry->d_name) >= sizeof full_path)
-            continue;
-        strcpy(full_path, path);
-        strcat(full_path, "/");
-        strcat(full_path, entry->d_name);
+        char full_path[512];
+        snprintf(full_path, sizeof full_path, "%s/%s", path, entry->d_name);
         print_entry(full_path, entry->d_name);
     }
     closedir(directory);

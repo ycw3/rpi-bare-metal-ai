@@ -32,6 +32,17 @@ static bool user_can_access(uintptr_t start, size_t size, bool for_writing)
     return true;
 }
 
+// Gives a structure to the program. The kernel must not work with structures directly in
+// the program's memory: the address may be one that isn't aligned, and the CPU can't
+// use those for everything.
+static int copy_to_program(uintptr_t address, const void *data, size_t size)
+{
+    if (!user_can_access(address, size, true))
+        return -EFAULT;
+    memcpy((void *)address, data, size);
+    return 0;
+}
+
 // Checks a string of up to max_size bytes, including the \0. Returns 0 if it's fine.
 static int check_string(uintptr_t address, size_t max_size)
 {
@@ -114,37 +125,39 @@ static int sys_lseek(int fd, int offset, int from)
     return file ? file_seek(file, offset, from) : -EBADF;
 }
 
-static int sys_file_info(uintptr_t path_address, uintptr_t info)
+static int sys_file_info(uintptr_t path_address, uintptr_t result)
 {
     char path[PATH_SIZE];
+    struct file_info info;
     int error = get_path(path_address, path);
-    if (error)
-        return error;
-    if (!user_can_access(info, sizeof(struct file_info), true))
-        return -EFAULT;
-    return file_info(path, (struct file_info *)info);
+    if (!error)
+        error = file_info(path, &info);
+    return error ? error : copy_to_program(result, &info, sizeof info);
 }
 
-static int sys_open_file_info(int fd, uintptr_t info)
+static int sys_open_file_info(int fd, uintptr_t result)
 {
     struct file *file = get_file(fd);
     if (!file)
         return -EBADF;
-    if (!user_can_access(info, sizeof(struct file_info), true))
-        return -EFAULT;
-    return file->operations->info(file, (struct file_info *)info);
+    struct file_info info;
+    int error = file->operations->info(file, &info);
+    return error ? error : copy_to_program(result, &info, sizeof info);
 }
 
-static int sys_read_directory(int fd, uintptr_t entry)
+static int sys_read_directory(int fd, uintptr_t result)
 {
     struct file *file = get_file(fd);
     if (!file)
         return -EBADF;
     if (!file->operations->read_directory)
         return -ENOTDIR;
-    if (!user_can_access(entry, sizeof(struct directory_entry), true))
-        return -EFAULT;
-    return file->operations->read_directory(file, (struct directory_entry *)entry);
+    struct directory_entry entry;
+    int found = file->operations->read_directory(file, &entry);
+    if (found != 1)
+        return found;
+    int error = copy_to_program(result, &entry, sizeof entry);
+    return error ? error : 1;
 }
 
 // For the calls that need only a path.
@@ -180,7 +193,7 @@ static int sys_getcwd(uintptr_t buffer, size_t size)
 {
     size_t length = kstrlen(current->directory);
     if (size < length + 1)
-        return -EINVAL;
+        return -ERANGE;
     if (!user_can_access(buffer, length + 1, true))
         return -EFAULT;
     memcpy((void *)buffer, current->directory, length + 1);
@@ -215,9 +228,8 @@ static int sys_pipe(uintptr_t result)
         current->files[read_fd] = current->files[write_fd] = NULL;
         return error;
     }
-    ((int *)result)[0] = read_fd;
-    ((int *)result)[1] = write_fd;
-    return 0;
+    int fds[2] = { read_fd, write_fd };
+    return copy_to_program(result, fds, sizeof fds);
 }
 
 // Copies a list of strings from the program: argv or the environment.
@@ -268,7 +280,7 @@ static int sys_wait(int pid, uintptr_t status_address, bool dont_wait)
     int status;
     int result = process_wait_for_child(pid, &status, dont_wait);
     if (result > 0 && status_address)
-        *(int *)status_address = status;
+        copy_to_program(status_address, &status, sizeof status);
     return result;
 }
 
@@ -293,19 +305,19 @@ static int sys_ignore_signal(int signal, bool ignore)
     return before;
 }
 
-static int sys_process_info(unsigned slot, uintptr_t info)
+static int sys_process_info(unsigned slot, uintptr_t result)
 {
-    if (!user_can_access(info, sizeof(struct process_info), true))
-        return -EFAULT;
-    return process_get_info(slot, (struct process_info *)info);
+    struct process_info info;
+    if (!process_get_info(slot, &info))
+        return 0;
+    int error = copy_to_program(result, &info, sizeof info);
+    return error ? error : 1;
 }
 
 static int sys_uptime(uintptr_t result)
 {
-    if (!user_can_access(result, sizeof(uint64_t), true))
-        return -EFAULT;
-    *(uint64_t *)result = timer_us();
-    return 0;
+    uint64_t now = timer_us();
+    return copy_to_program(result, &now, sizeof now);
 }
 
 static int sys_crash(int how)
@@ -358,6 +370,7 @@ int system_call(struct trap_frame *frame)
     case SYS_SET_FOREGROUND: tty_set_foreground(r[0]); return 0;
     case SYS_PROCESS_INFO:   return sys_process_info(r[0], r[1]);
     case SYS_FREE_PAGES:     return pages_available();
+    case SYS_SET_HEAP_END:   return process_set_heap_end(r[0]);
 
     default: return -ENOSYS;
     }

@@ -278,8 +278,26 @@ static int make_directory(const char *path)
     return kstrcmp(path, "/") == 0 ? -EEXIST : error_number(f_mkdir(path));
 }
 
+static char lower_case(char c)
+{
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+// FAT doesn't tell upper and lower case apart, so /A/b is inside /a.
+static bool is_inside(const char *directory, const char *path)
+{
+    while (*directory && lower_case(*directory) == lower_case(*path))
+        directory++, path++;
+    return *directory == '\0' && *path == '/';
+}
+
 static int rename(const char *from, const char *to)
 {
+    // FatFs doesn't check for this. The directory would disappear, along with everything
+    // in it, but still take up space on the card.
+    if (is_inside(from, to))
+        return -EINVAL;
+
     FRESULT result = f_rename(from, to);
     if (result == FR_EXIST) { // POSIX says that this replaces the other file
         struct file_info source, target;

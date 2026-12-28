@@ -128,6 +128,15 @@ bool mmu_map(uint32_t *table, uintptr_t address, void *page, unsigned flags)
     return true;
 }
 
+void mmu_unmap(uint32_t *table, uintptr_t address)
+{
+    uint32_t *entry = find_entry(table, address, false);
+    void *page = (void *)PAGE_ROUND_DOWN(*entry);
+    set_entry(entry, 0);
+    cpu_forget_translations();
+    page_free(page);
+}
+
 void *mmu_find(const uint32_t *table, uintptr_t address, bool for_writing)
 {
     if (address < USER_START || address >= USER_END)

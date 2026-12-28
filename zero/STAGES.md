@@ -44,6 +44,10 @@ before this one.
 The commit after it ("Stage 2 fix") matters only on the real chip, whose sleep
 instruction needs special care.
 
+`set_next_alarm()` in `board/timer.c` got its present form later, in "Fix the timer
+stopping for good after a delay". The commit message explains a mistake that is easy to
+make and hard to find.
+
 ## Stage 3: memory
 
 **What it adds.** The MMU and the data cache are on, each area of memory has its own
@@ -164,3 +168,44 @@ where the output goes. The program that is started never needs to know.
 `user/` becomes a program in `/bin`. `fork` copies all of the program's memory, though
 usually `exec` throws the copy away right after. Real systems copy a page only when
 one of the two writes to it. `mmu_table_copy()` is the place to start.
+
+## Stage 8: newlib
+
+**What it adds.** Programs are ordinary C now. They have `printf`, `malloc`, `fopen`,
+`qsort` and the rest of the C library.
+
+**Read it in this order**
+
+1. `user/lib/syscalls.c`: the twenty or so functions that newlib is built on. Most of
+   them are a single line.
+2. `process_set_heap_end()` in `kernel/process.c`: where `malloc` gets its memory.
+3. `user/sort.c`: a normal C program that happens to run on this system.
+4. `user/posixtest.c`: what POSIX promises, as a list of checks.
+5. `user/fuzz.c`, then `copy_to_program()` in `kernel/syscall.c`: a program that tries
+   to crash the kernel, and a mistake that it found.
+
+**The idea to take away.** The kernel doesn't know what `printf` is. The C library
+turns it into `write`, just as `malloc` becomes "move the end of my heap". The small
+interface between the two is what POSIX describes.
+
+**Try it.** `ls /bin | sort | head 3`, `mandelbrot`, or `posixtest /tmp`. To run a
+program from the card without rebuilding the kernel, copy its `.elf` file from
+`build/user/` to a `bin` directory on the card, without the `.elf` at the end.
+
+## What is still missing
+
+This is a useful part of POSIX, not all of it. The larger gaps:
+
+| Missing | What it means |
+|---|---|
+| Signal handlers | Signals can end a process or be ignored, but not call a function |
+| Users and permissions | Everyone may do everything |
+| Threads, `mmap`, `select`, sockets | Programs that need them won't build |
+| `fcntl`, `O_CLOEXEC`, `dup` | Only `dup2` is there |
+| Terminal settings (`termios`) | No full-screen programs, such as editors |
+| A clock | Time starts at 0 when the Pi is turned on |
+| Hard and symbolic links | FAT doesn't have them either |
+| Floating-point hardware | Fractions work, but slowly |
+
+And two things that aren't about POSIX: a USB keyboard driver, so that the Pi works
+without a serial cable, and copying memory only when it's written to after a `fork`.

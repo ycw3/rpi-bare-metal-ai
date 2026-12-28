@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -11,12 +12,13 @@ static void print_file(const char *path)
 {
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
-        printf("%s: error %d\n", path, errno);
+        printf("%s: %s\n", path, strerror(errno));
         return;
     }
     char text[64];
     int length;
     printf("%s: ", path);
+    fflush(stdout); // before using write() on the same file
     while ((length = read(fd, text, sizeof text)) > 0)
         write(1, text, length);
     close(fd);

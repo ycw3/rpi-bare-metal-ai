@@ -29,6 +29,7 @@
 #define ESPIPE       29 // can't move around in this
 #define EROFS        30 // read-only
 #define EPIPE        32 // nobody reads this pipe any more
+#define ERANGE       34 // doesn't fit
 #define ENOSYS       88 // no such system call
 #define ENOTEMPTY    90 // directory not empty
 #define ENAMETOOLONG 91 // name too long

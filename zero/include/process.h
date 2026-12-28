@@ -22,6 +22,7 @@ struct process {
     int group;
 
     uint32_t *page_table;
+    uintptr_t heap_start, heap_end; // memory for malloc(), right after the program
 
     // Every process has a second stack, for when the kernel is working for it. This
     // is where that stack was when the CPU switched to another process.
@@ -86,6 +87,11 @@ int process_wait_for_child(int pid, int *wait_status, bool dont_wait);
 int process_signal(int pid, int signal);
 
 int process_set_group(int pid, int group);
+
+// Moves the end of the current process's heap, to give it more memory or take some
+// back. Returns the new end, or a negative error number. An address of 0 only asks
+// where the end is.
+int process_set_heap_end(uintptr_t end);
 
 // Fills in what is in this slot of the process table. Returns false after the last.
 bool process_get_info(unsigned slot, struct process_info *info);

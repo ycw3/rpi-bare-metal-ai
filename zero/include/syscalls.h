@@ -39,3 +39,4 @@
 #define SYS_SET_FOREGROUND 37 // (group) which one Ctrl-C stops
 #define SYS_PROCESS_INFO   38 // (slot, struct process_info *info) -> 1, or 0 at the end
 #define SYS_FREE_PAGES     39 // () -> how many pages of memory are available
+#define SYS_SET_HEAP_END   40 // (address, or 0 to ask) -> where the heap ends

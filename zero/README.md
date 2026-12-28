@@ -1,11 +1,12 @@
 # Raspberry Pi Zero W
 
-What works so far: running programs in memory of their own, taking turns, on top of
-a kernel that prints to the HDMI screen and the serial port. [STAGES.md](STAGES.md)
-explains how it was built, step by step.
+A small Unix-like system: a shell, pipes, files in memory and on the SD card, and
+programs written in ordinary C, each in memory of its own. Output goes to the HDMI
+screen and the serial port, and input comes from the serial port.
 
-The [code walkthrough](https://ycw3.github.io/rpi-bare-metal-ai/zero/) shows how it all
-fits together, step by step.
+- [STAGES.md](STAGES.md) explains how it was built, step by step, and what is missing.
+- The [code walkthrough](https://ycw3.github.io/rpi-bare-metal-ai/zero/) explains the
+  first version, before it had processes.
 
 ## Set up
 
@@ -33,7 +34,7 @@ Run these from this directory:
 |---|---|
 | `make` | Builds `build/kernel.img` |
 | `make run` | Runs it in QEMU: the screen in a window, the serial port in your terminal (Ctrl-C quits) |
-| `make test` | Boots it in QEMU, checks the serial output and screen, and tests `kprintf` |
+| `make test` | Boots it in QEMU and tests everything from the screen to the shell |
 | `make debug` | Runs it in QEMU, paused; then use `make gdb` in a second terminal |
 | `make sdcard` | Collects the files for a real Pi in `build/sdcard/` |
 | `make where ADDR=0x...` | Shows which source line an address from a crash report is |
@@ -67,7 +68,10 @@ It keeps its contents from one run to the next. Delete it to start over.
    ```
 
 5. Power on the Pi. The green LED should turn on and off every half second, and
-   the boot messages should appear on the display and the serial port.
+   the boot messages and a prompt should appear on the display and the serial port.
+   Type `help` for a list of commands.
+
+Programs can change what is on the card, so use one with nothing important on it.
 
 The serial cable is optional. If the LED doesn't blink steadily, the kernel isn't
 running; check the files on the card first. If it blinks but the display is blank,
@@ -83,11 +87,12 @@ the `screen` line on the serial port says whether the kernel got a display.
 | `kernel/` | Everything else, including the text screen and font. It uses no board registers |
 | `linker.ld` | Where the kernel's parts go in memory |
 | `sdcard/config.txt` | Settings for the Pi's firmware |
-| `user/` | Programs, and the files that are put into the kernel and on the card |
+| `user/` | Programs: each `.c` file becomes a command. `user/lib/` connects them to the C library |
+| `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
 | `third_party/` | The FatFs library |
 | `docs/` | The code walkthrough and the script that builds it |
-| `tests/` | The QEMU boot test and the `kprintf` test |
+| `tests/` | The tests: `boot_test.py` runs the system in QEMU, the others run on your computer |
 
 The drivers follow the
 [BCM2835 peripherals datasheet](https://datasheets.raspberrypi.com/bcm2835/bcm2835-peripherals.pdf).

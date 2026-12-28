@@ -102,7 +102,7 @@ static int load_segment(uint32_t *table, struct file *file, const struct elf_seg
     return 0;
 }
 
-int elf_load(uint32_t *table, struct file *file, uintptr_t *entry)
+int elf_load(uint32_t *table, struct file *file, struct elf_program *program)
 {
     struct elf_header header;
     int error = read_at(file, 0, &header, sizeof header);
@@ -111,6 +111,8 @@ int elf_load(uint32_t *table, struct file *file, uintptr_t *entry)
     if (!header_is_valid(&header))
         return -ENOEXEC;
 
+    program->entry = header.entry;
+    program->end = USER_START;
     for (unsigned i = 0; i < header.segment_count; i++) {
         struct elf_segment segment;
         error = read_at(file, header.segments_offset + i * sizeof segment, &segment,
@@ -124,9 +126,10 @@ int elf_load(uint32_t *table, struct file *file, uintptr_t *entry)
         error = load_segment(table, file, &segment);
         if (error)
             return error;
+        if (program->end < segment.address + segment.size_in_memory)
+            program->end = segment.address + segment.size_in_memory;
     }
 
     cpu_forget_instructions();
-    *entry = header.entry;
     return 0;
 }

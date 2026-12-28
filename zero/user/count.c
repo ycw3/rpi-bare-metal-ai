@@ -9,6 +9,9 @@
 
 int main(int argc, char **argv)
 {
+    // Write each line right away, even to a pipe.
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
     int end = argc > 1 ? atoi(argv[1]) : 5;
     for (int i = 1; i <= end; i++) {
         uint64_t start = uptime_us();

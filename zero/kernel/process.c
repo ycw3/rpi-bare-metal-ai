@@ -14,6 +14,10 @@
 #define KERNEL_STACK_SIZE 8192
 #define USER_STACK_SIZE   (64 * 1024)
 
+// The heap and the stack grow towards each other. The space between them makes sure that
+// a program that uses too much stack is stopped, instead of overwriting its heap.
+#define HEAP_LIMIT (USER_END - USER_STACK_SIZE - 0x100000)
+
 // Slot 0 is the idle process, which runs when no other can. Slot 1 is the first real
 // one.
 static struct process processes[MAX_PROCESSES];
@@ -157,8 +161,9 @@ static bool map_user_stack(uint32_t *table, void *last_page)
 }
 
 // Loads a program into an empty table, and fills in the frame to start it with.
+// Also returns where its heap starts.
 static int load_program(uint32_t *table, const char *path, struct arguments *arguments,
-                        struct trap_frame *frame)
+                        struct trap_frame *frame, uintptr_t *heap)
 {
     struct file_info info;
     int error = file_info(path, &info);
@@ -172,10 +177,12 @@ static int load_program(uint32_t *table, const char *path, struct arguments *arg
     if (error)
         return error;
 
-    uintptr_t entry;
+    struct elf_program program;
     mmu_table_init(table);
-    error = elf_load(table, file, &entry);
+    error = elf_load(table, file, &program);
     file_close(file);
+    if (!error && program.end > HEAP_LIMIT)
+        error = -ENOMEM;
     if (!error && !map_user_stack(table, arguments->page))
         error = -ENOMEM;
     if (error) {
@@ -185,8 +192,9 @@ static int load_program(uint32_t *table, const char *path, struct arguments *arg
 
     memset(frame, 0, sizeof *frame);
     arguments_finish(arguments, frame);
-    frame->pc = entry;
+    frame->pc = program.entry;
     frame->cpsr = CPSR_PROGRAM_START;
+    *heap = PAGE_ROUND_UP(program.end);
     return 0;
 }
 
@@ -237,9 +245,10 @@ int process_start_first(const char *path)
         error = arguments_end_list(&arguments); // the environment
 
     struct trap_frame frame;
+    uintptr_t heap;
     uint32_t *table = page_tables[first - processes];
     if (!error)
-        error = load_program(table, path, &arguments, &frame);
+        error = load_program(table, path, &arguments, &frame, &heap);
     if (error)
         return error;
 
@@ -254,6 +263,7 @@ int process_start_first(const char *path)
 
     first->pid = first->group = ++last_pid;
     first->page_table = table;
+    first->heap_start = first->heap_end = heap;
     kstrlcpy(first->name, last_part(path), sizeof first->name);
     kstrlcpy(first->directory, "/", sizeof first->directory);
     prepare_kernel_stack(first, &frame);
@@ -295,7 +305,8 @@ int process_fork(const struct trap_frame *frame)
 int process_execute(const char *path, struct arguments *arguments, struct trap_frame *frame)
 {
     struct trap_frame new_frame;
-    int error = load_program(spare_table, path, arguments, &new_frame);
+    uintptr_t heap;
+    int error = load_program(spare_table, path, arguments, &new_frame, &heap);
     if (error)
         return error;
 
@@ -306,10 +317,44 @@ int process_execute(const char *path, struct arguments *arguments, struct trap_f
     spare_table = old_table;
     mmu_use(current->page_table);
     mmu_table_clear(old_table);
+    current->heap_start = current->heap_end = heap;
 
     kstrlcpy(current->name, last_part(path), sizeof current->name);
     *frame = new_frame;
     return 0;
+}
+
+int process_set_heap_end(uintptr_t end)
+{
+    if (end == 0)
+        return current->heap_end;
+    if (end < current->heap_start)
+        return -EINVAL;
+    if (end > HEAP_LIMIT)
+        return -ENOMEM;
+
+    uintptr_t mapped = PAGE_ROUND_UP(current->heap_end);
+    uintptr_t wanted = PAGE_ROUND_UP(end);
+    while (mapped < wanted) {
+        void *page = page_alloc();
+        if (!page || !mmu_map(current->page_table, mapped, page, MAP_WRITE)) {
+            if (page)
+                page_free(page);
+            // Give back what this call has added so far.
+            while (mapped > PAGE_ROUND_UP(current->heap_end)) {
+                mapped -= PAGE_SIZE;
+                mmu_unmap(current->page_table, mapped);
+            }
+            return -ENOMEM;
+        }
+        mapped += PAGE_SIZE;
+    }
+    while (mapped > wanted) {
+        mapped -= PAGE_SIZE;
+        mmu_unmap(current->page_table, mapped);
+    }
+    current->heap_end = end;
+    return end;
 }
 
 // Ending

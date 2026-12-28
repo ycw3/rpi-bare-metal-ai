@@ -107,11 +107,7 @@ static int split(const char **line, char *storage, char **words)
                 *storage++ = text[1];
                 text += 2;
             } else if (*text == '$' && text[1] == '?' && quote != '\'') {
-                if (last_result >= 100)
-                    *storage++ = '0' + last_result / 100;
-                if (last_result >= 10)
-                    *storage++ = '0' + last_result / 10 % 10;
-                *storage++ = '0' + last_result % 10;
+                storage += sprintf(storage, "%d", last_result);
                 text += 2;
             } else {
                 *storage++ = *text++;
@@ -144,13 +140,14 @@ static int run_builtin(const struct command *command)
     if (strcmp(name, "cd") == 0) {
         last_result = chdir(argument ? argument : "/") != 0;
         if (last_result)
-            printf("cd: %s: error %d\n", argument, errno);
+            printf("cd: %s: %s\n", argument, strerror(errno));
     } else if (strcmp(name, "exit") == 0) {
         exit(argument ? atoi(argument) : last_result);
     } else if (strcmp(name, "help") == 0) {
         printf("Built in: cd, exit, help. Everything in /bin and /sd/bin is a command"
                " too:\n");
         char *argv[] = { "ls", "/bin", NULL };
+        fflush(stdout);
         if (fork() == 0) {
             execvp("ls", argv);
             _exit(127);
@@ -168,7 +165,7 @@ static void redirect(int fd, const char *path, int flags)
 {
     int file = open(path, flags, 0644);
     if (file < 0) {
-        printf("sh: %s: error %d\n", path, errno);
+        dprintf(2, "sh: %s: %s\n", path, strerror(errno));
         _exit(1);
     }
     dup2(file, fd);
@@ -183,13 +180,15 @@ static void run_in_child(struct command *command)
         redirect(1, command->output,
                  O_WRONLY | O_CREAT | (command->append ? O_APPEND : O_TRUNC));
 
-    if (run_builtin(command))
+    if (run_builtin(command)) {
+        fflush(stdout);
         _exit(last_result);
+    }
     execvp(command->argv[0], command->argv);
     if (errno == ENOENT)
         dprintf(2, "%s: not found\n", command->argv[0]);
     else
-        dprintf(2, "%s: error %d\n", command->argv[0], errno);
+        dprintf(2, "%s: %s\n", command->argv[0], strerror(errno));
     _exit(127);
 }
 
@@ -206,10 +205,13 @@ static void run_pipeline(struct command *commands, int count, int background)
     for (int i = 0; i < count; i++) {
         int fds[2] = { -1, 1 };
         if (i + 1 < count && pipe(fds) < 0) {
-            printf("sh: can't create a pipe: error %d\n", errno);
+            perror("sh: pipe");
             break;
         }
 
+        // printf() collects its output and writes it later. If any of that is left when
+        // the process is copied, both copies will write it.
+        fflush(stdout);
         pid_t pid = fork();
         if (pid == 0) {
             if (interactive) {
@@ -239,7 +241,7 @@ static void run_pipeline(struct command *commands, int count, int background)
         input = fds[0] < 0 ? 0 : fds[0];
 
         if (pid < 0) {
-            printf("sh: can't start a process: error %d\n", errno);
+            perror("sh: fork");
             break;
         }
         if (!group)
@@ -342,6 +344,7 @@ static void print_prompt(void)
 
     char directory[256];
     printf("%s$ ", getcwd(directory, sizeof directory) ? directory : "?");
+    fflush(stdout); // it doesn't end in \n, so it wouldn't show up yet
 }
 
 int main(int argc, char **argv)
@@ -357,7 +360,7 @@ int main(int argc, char **argv)
     if (argc > 1) {
         input = open(argv[1], O_RDONLY);
         if (input < 0) {
-            printf("sh: %s: error %d\n", argv[1], errno);
+            printf("sh: %s: %s\n", argv[1], strerror(errno));
             return 127;
         }
     } else {

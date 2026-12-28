@@ -5,7 +5,12 @@
 
 #include "file.h"
 
+struct elf_program {
+    uintptr_t entry; // address of the first instruction
+    uintptr_t end;   // the first address after the program and its variables
+};
+
 // Copies the program into memory pages and maps them in this translation table.
-// Returns 0 and the address of its first instruction, or a negative error number.
-// After an error, some pages may have been mapped already.
-int elf_load(uint32_t *table, struct file *file, uintptr_t *entry);
+// Returns a negative error number if that fails. Some pages may have been mapped by
+// then.
+int elf_load(uint32_t *table, struct file *file, struct elf_program *program);

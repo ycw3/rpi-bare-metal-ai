@@ -47,6 +47,9 @@ void mmu_table_init(uint32_t *table);
 // false if there is no memory left.
 bool mmu_map(uint32_t *table, uintptr_t address, void *page, unsigned flags);
 
+// Removes the page at this address and frees it. There has to be one.
+void mmu_unmap(uint32_t *table, uintptr_t address);
+
 // Returns where the kernel can find the page that the program sees at this address,
 // or NULL if there is none, or if for_writing is set and the program can't write it.
 void *mmu_find(const uint32_t *table, uintptr_t address, bool for_writing);

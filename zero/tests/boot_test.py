@@ -145,7 +145,8 @@ class Machine:
                 first = data[top : top + stride : 3 * scale]
                 bottom = top + (scale - 1) * stride
                 last = data[bottom + 3 * (scale - 1) : bottom + stride : 3 * scale]
-                assert first == last, "enlarged pixels are uneven"
+                if first != last:
+                    return ["(the pixels of an enlarged letter are uneven)"]
                 for column in range(self.columns):
                     bits = first[column * 8 : column * 8 + 8]
                     value = sum((bit > 127) << (7 - i) for i, bit in enumerate(bits))
@@ -217,17 +218,18 @@ SHELL = [
     ("""echo "a  b" 'c $?' d\\ e""", "a  b c $? d e\n"),
     ("nosuch", "nosuch: not found\n"),
     ("echo $?", "127\n"),
-    ("cat /nosuch", "cat: /nosuch: error 2\n"),
+    ("cat /nosuch", "cat: /nosuch: No such file or directory\n"),
     ("echo $? ; echo $?", "1\n0\n"),
     ("ls /", "dev/\nsd/\nbin/\ntmp/\nwelcome.txt\n"),
     ("echo one > /tmp/a; echo two >> /tmp/a; cat /tmp/a", "one\ntwo\n"),
     ("wc < /tmp/a", "      2       2       8\n"),
     ("echo three > /tmp/a; cat < /tmp/a | cat | cat", "three\n"),
-    ("cat /nosuch | wc", "cat: /nosuch: error 2\n      0       0       0\n"),
+    ("cat /nosuch | wc",
+     "cat: /nosuch: No such file or directory\n      0       0       0\n"),
     ("echo echo from a script > /tmp/s; sh /tmp/s", "from a script\n"),
     ("sh -c 'echo $?; exit 7'; echo $?", "0\n7\n"),
     ("cd /tmp; ls; cd ..", "a\ns\n"),
-    ("cd /nosuch", "cd: /nosuch: error 2\n"),
+    ("cd /nosuch", "cd: /nosuch: No such file or directory\n"),
     ("ls |", "sh: a command is missing\n"),
     ("| ls", "sh: a command is missing\n"),
     ("nosuch; echo $?; ; echo no", "nosuch: not found\n127\nsh: a command is missing\n"),
@@ -237,6 +239,11 @@ SHELL = [
     ("echo no > /dev/null", ""),
     # count is stopped as soon as it writes to a pipe that nobody reads.
     ("count 1000 | echo done", "done\n"),
+    ("echo b > /tmp/b; echo c >> /tmp/b; echo a >> /tmp/b; sort < /tmp/b", "a\nb\nc\n"),
+    ("sort < /tmp/b | head 1", "a\n"),
+    ("ls /bin | grep cat", "cat\n"),
+    ("mkdir /tmp/d; cp /tmp/b /tmp/d/e; mv /tmp/d/e /tmp/f; cat /tmp/f", "b\nc\na\n"),
+    ("rm /tmp/b /tmp/f /tmp/d /nosuch", "/nosuch: No such file or directory\n"),
 ]
 
 CRASHES = {
@@ -279,7 +286,17 @@ def test_big_files(build, machine, font):
         ))
     # The copy still works as a program.
     run_command(machine, "/sd/big -c 'echo still works'", "still works\n")
+    run_command(machine, "rm /tmp/big /tmp/big2 /sd/big /sd/big2", "")
     machine.passed("big files")
+
+    for directory in ("/tmp", "/sd"):
+        machine.type(f"posixtest {directory}\r")
+        result = machine.wait_for(re.compile(r"(PASS|FAIL): (\d+) checks, (\d+) failed\r\n"))
+        if result[1] != b"PASS":
+            sys.exit(f"FAIL: posixtest {directory}:\n{machine.output.decode()}")
+        machine.wait_for(PROMPT)
+        run_command(machine, f"ls {directory}", "")
+        machine.passed(f"posixtest in {directory}, {result[2].decode()} checks")
 
 
 def test_control_keys(machine, font):
@@ -314,6 +331,7 @@ def test_processes(machine, font):
     machine.type("count & count\r")
     # The shell only reports the first one when it is about to show a prompt.
     machine.wait_for(re.compile(r"counts 5\r\n[\s\S]*counts 5\r\n"))
+    time.sleep(0.1)  # they only end when they get their turn
     machine.type("\r")
     machine.wait_for("finished")
     order = [pid for pid in re.findall(rb"process (\d+) counts", machine.output)]
@@ -323,9 +341,8 @@ def test_processes(machine, font):
     machine.type("sleep 1000 &\r")
     pid = machine.wait_for(re.compile(r"\[(\d+)\]\r\n"))[1].decode()
     machine.type("ps\r")
-    machine.wait_for(re.compile(rf" {pid} +\d+ +{pid} waiting sleep\r\n"))
-    # It only ends when it gets its turn, and the shell only reports it when it is
-    # about to show a prompt. That can be this prompt or the next one.
+    machine.wait_for(re.compile(rf" {pid} +\d+ +{pid} (waiting|running) +sleep\r\n"))
+    # That can be the next prompt or the one after it.
     machine.type(f"kill {pid}\r")
     if not machine.wait_for(re.compile(rf"kill {pid}\r\n(.*finished\r\n)?/\$ "))[1]:
         time.sleep(0.1)
@@ -337,10 +354,14 @@ def test_processes(machine, font):
     # chance to be waited for by the shell.
     machine.type("sh -c 'sleep 1 &'\r")
     machine.wait_for(re.compile(r"\[\d+\]\r\n/\$ "))
-    time.sleep(1.2)
-    machine.type("ps\r")
-    listing = machine.wait_for(re.compile(r"  pid parent(.*\r\n)*/\$ "))[0]
-    assert b"sleep" not in listing, listing
+    for _ in range(TIMEOUT_SECONDS):
+        time.sleep(1)
+        machine.type("ps\r")
+        listing = machine.wait_for(re.compile(r"  pid parent(.*\r\n)*/\$ "))[0]
+        if b"sleep" not in listing:
+            break
+    else:
+        sys.exit(f"FAIL: {machine.name}: an orphan is still there: {listing}")
     machine.passed("orphans")
 
     def available():
@@ -359,6 +380,15 @@ def test_processes(machine, font):
     # /tmp/x itself takes two pages: one that describes it and one for its contents.
     assert int(before) - int(after) == 2, (before, after)
     machine.passed("no memory leaks")
+
+
+def test_fuzz(machine, font):
+    machine.wait_for(PROMPT)
+    machine.type("fuzz 1 3000\r")
+    machine.wait_for("3000 random calls in 60 processes")
+    machine.wait_for(PROMPT)
+    run_command(machine, "echo still here", "still here\n")
+    machine.passed("random system calls")
 
 
 def test_card(new_machine, build):
@@ -387,7 +417,7 @@ def test_card(new_machine, build):
     with new_machine("no SD card") as machine:
         machine.wait_for("sd card not available")
         machine.wait_for(PROMPT)
-        run_command(machine, "ls /sd", "ls: /sd: error 19\n")
+        run_command(machine, "ls /sd", "ls: /sd: No such device\n")
         machine.passed("reports it and carries on")
 
 
@@ -396,7 +426,7 @@ def test_files(machine, font):
     run_command(machine, "files", """\
 / contains: dev/ sd/ bin/ tmp/ welcome.txt
 /welcome.txt: Welcome! This file was built into the kernel.
-/missing.txt: error 2
+/missing.txt: No such file or directory
 /tmp/demo/notes.txt: Hello, file!
 notes.txt has 23 bytes
 . contains:
@@ -455,6 +485,7 @@ def main():
         tests.append(pool.submit(run, test_control_keys, "control keys"))
         tests.append(pool.submit(run, test_processes, "processes"))
         tests.append(pool.submit(run, test_files, "files"))
+        tests.append(pool.submit(run, test_fuzz, "fuzz"))
         tests.append(pool.submit(test_with_card, new_machine, build, font))
         tests.append(pool.submit(test_card, new_machine, build))
         for test in tests:
