@@ -1,0 +1,36 @@
+// Error numbers, with the same values as in newlib, the C library that programs
+// will use. System calls return them as negative numbers.
+#pragma once
+
+#define ENOENT       2  // no such file or directory
+#define ESRCH        3  // no such process
+#define EINTR        4  // stopped by a signal
+#define EIO          5  // the device reported a problem
+#define E2BIG        7  // too many arguments
+#define ENOEXEC      8  // not a program
+#define EBADF        9  // not an open file, or not open for this
+#define ECHILD       10 // no such child process
+#define EAGAIN       11 // not now: too many processes, or no answer yet
+#define ENOMEM       12 // out of memory
+#define EACCES       13 // not allowed
+#define EFAULT       14 // bad address
+#define EBUSY        16 // in use
+#define EEXIST       17 // already exists
+#define EXDEV        18 // on different filesystems
+#define ENODEV       19 // no such device
+#define ENOTDIR      20 // not a directory
+#define EISDIR       21 // is a directory
+#define EINVAL       22 // makes no sense
+#define ENFILE       23 // too many open files in the whole system
+#define EMFILE       24 // too many open files in this process
+#define ENOTTY       25 // not a terminal
+#define EFBIG        27 // file too big
+#define ENOSPC       28 // disk full
+#define ESPIPE       29 // can't move around in this
+#define EROFS        30 // read-only
+#define EPIPE        32 // nobody reads this pipe any more
+#define ERANGE       34 // doesn't fit
+#define ENOSYS       88 // no such system call
+#define ENOTEMPTY    90 // directory not empty
+#define ENAMETOOLONG 91 // name too long
+#define ETIMEDOUT    116 // took too long

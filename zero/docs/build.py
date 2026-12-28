@@ -8,10 +8,13 @@ Each step in the page names the lines it is about by their exact text:
     l:[["first line", "last line"]]   a range
     l:["a line"]                      a single line
 
-This turns them into line numbers. If you change one of those lines in the source,
-the build stops and tells you which step to update. Three things are typed in by
-hand and need checking after bigger changes: the explanations, the memory map, and
-the debugger output.
+This turns them into line numbers.
+
+The page explains the first version of the kernel, before it had processes, so the
+source comes from that commit rather than from the files as they are now. To move
+the page to a newer version, change COMMIT. The build stops if a line it needs is
+gone, and tells you which step to update. Three things are typed in by hand and
+need checking too: the explanations, the memory map, and the debugger output.
 """
 
 import json
@@ -22,11 +25,16 @@ from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent
 ZERO = DOCS.parent
+COMMIT = "838102681dc338d4dca66a178fdaf24a386ed3e56d14cadb8e251c72d0d60d90"
 OUTPUT = ZERO.parent / "docs" / "zero" / "index.html"
 
 
 def git(*arguments):
-    return subprocess.check_output(["git", "-C", ZERO, *arguments], text=True).strip()
+    return subprocess.check_output(["git", "-C", ZERO, *arguments], text=True)
+
+
+def read_source(file):
+    return git("show", f"{COMMIT}:./{file}")
 
 
 def find_range(file, lines, wanted):
@@ -47,13 +55,8 @@ def main():
     step = re.compile(r"f:'([^']+)',l:(\[.*?\]),d:")
 
     files = sorted({match[1] for match in step.finditer(page)})
-    source = {file: (ZERO / file).read_text() for file in files}
+    source = {file: read_source(file) for file in files}
     lines = {file: text.split("\n") for file, text in source.items()}
-
-    # The page links to the code on GitHub, so it has to be committed.
-    if git("status", "--porcelain", "--", *files):
-        sys.exit("Commit your changes to the kernel first, then run this again.")
-    commit = git("log", "-1", "--format=%H", "--", *files)
 
     def number_step(match):
         file, wanted = match[1], json.loads(match[2])
@@ -67,9 +70,9 @@ def main():
             sys.exit(f"{file}: expected one line starting with {start!r}")
         return str(found[0])
 
-    font_bytes = re.findall(r"0x([0-9a-f]{2}),", (ZERO / "kernel/font.c").read_text())
+    font_bytes = re.findall(r"0x([0-9a-f]{2}),", read_source("kernel/font.c"))
     font = ["".join(font_bytes[i : i + 16]) for i in range(0, len(font_bytes), 16)]
-    data = json.dumps({"sha": commit, "src": source, "font": font})
+    data = json.dumps({"sha": COMMIT, "src": source, "font": font})
 
     page = step.sub(number_step, page)
     page = re.sub(r"<!--LINE (\S+) (.*?)-->", number_line, page)

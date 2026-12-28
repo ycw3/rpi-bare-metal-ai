@@ -2,6 +2,7 @@
 // pin 10), 115200 baud, 8 data bits, no parity, 1 stop bit.
 
 #include "board/gpio.h"
+#include "board/interrupts.h"
 #include "board/mmio.h"
 #include "hal.h"
 
@@ -12,6 +13,7 @@
 #define UART_FBRD  (UART_BASE + 0x28) // baud divisor, fraction in 1/64ths
 #define UART_LCRH  (UART_BASE + 0x2C) // line format
 #define UART_CR    (UART_BASE + 0x30) // control
+#define UART_IFLS  (UART_BASE + 0x34) // how full a FIFO gets before interrupting
 #define UART_IMSC  (UART_BASE + 0x38) // interrupt mask
 #define UART_ICR   (UART_BASE + 0x44) // interrupt clear
 
@@ -24,6 +26,9 @@
 #define CR_UARTEN  (1u << 0)
 #define CR_TXE     (1u << 8)
 #define CR_RXE     (1u << 9)
+#define IFLS_RX_MIN 0u         // interrupt when the receive FIFO is 1/8 full
+#define INT_RX     (1u << 4)   // the receive FIFO reached that level
+#define INT_RT     (1u << 6)   // it's below that level, but nothing more is coming
 
 // Set by init_uart_clock in sdcard/config.txt. If output is garbage on a real
 // board, check that the two agree.
@@ -50,7 +55,7 @@ void serial_init(void)
     gpio_set_pull(15, GPIO_PULL_UP); // idle level, so no cable means no noise
 
     mmio_write(UART_LCRH, 0);        // disabling the FIFOs also empties them
-    mmio_write(UART_IMSC, 0);        // no interrupts: this driver polls
+    mmio_write(UART_IMSC, 0);        // no interrupts until serial_on_input()
     mmio_write(UART_ICR, 0x7FF);
     mmio_write(UART_IBRD, DIVISOR_64THS / 64);
     mmio_write(UART_FBRD, DIVISOR_64THS % 64);
@@ -72,13 +77,22 @@ void serial_putc(char c)
     send(c);
 }
 
-int serial_try_getc(void)
-{
-    if (mmio_read(UART_FR) & FR_RXFE)
-        return -1;
+static void (*input_handler)(char c);
 
-    uint32_t data = mmio_read(UART_DR);
-    if (data & DR_ERRORS)
-        return -1;
-    return data & 0xFF;
+static void handle_interrupt(void)
+{
+    mmio_write(UART_ICR, INT_RX | INT_RT);
+    while (!(mmio_read(UART_FR) & FR_RXFE)) {
+        uint32_t data = mmio_read(UART_DR);
+        if (!(data & DR_ERRORS))
+            input_handler((char)data);
+    }
+}
+
+void serial_on_input(void (*handler)(char c))
+{
+    input_handler = handler;
+    mmio_write(UART_IFLS, IFLS_RX_MIN);
+    mmio_write(UART_IMSC, INT_RX | INT_RT);
+    interrupt_enable(INTERRUPT_UART, handle_interrupt);
 }

@@ -1,0 +1,237 @@
+# From print to POSIX, in stages
+
+Each stage is one commit whose subject starts with "Stage N", and each one builds and
+runs. If a "Stage N fix" follows, use that one. To see what a stage changed, find it with
+`git log --oneline` and run `git show` on it. To run it, `git checkout` it.
+
+## Stage 1: exceptions
+
+**What it adds.** When the CPU can't carry on, it jumps to one of eight fixed
+entries, the vector table. Ours save the registers and print what happened.
+
+**Read it in this order**
+
+1. `arch/trap.h`: the kinds of trap, and what gets saved.
+2. `arch/vectors.S`: the table at the bottom, then `trap_entry`, then
+   `trap_common`.
+3. `kernel/trap.c`: the crash report.
+
+**The idea to take away.** `struct trap_frame` holds everything needed to resume
+the interrupted code. Interrupts, system calls and switching between programs are
+all built on it.
+
+**Try it.** Type `!`, then run `make where ADDR=` with the address it prints.
+
+## Stage 2: interrupts
+
+**What it adds.** The main loop no longer keeps asking whether a key was pressed or
+time has passed. The CPU sleeps, and the devices wake it.
+
+**Read it in this order**
+
+1. `board/interrupts.c`: which device wants attention?
+2. `board/timer.c`, from `handle_alarm()` down: a tick, 100 times a second.
+3. `board/uart.c`, from `handle_interrupt()` down: characters arriving.
+4. `kernel/console.c`: the buffer between the interrupt and the reader.
+
+**The idea to take away.** An interrupt can arrive between any two instructions.
+Look at `console_getc()`: it blocks interrupts while it checks the buffer, because
+otherwise a key could arrive just after the check and just before the sleep.
+
+**Try it.** In `make run`, look at how much CPU QEMU uses, compared with the version
+before this one.
+
+The commit after it ("Stage 2 fix") matters only on the real chip, whose sleep
+instruction needs special care.
+
+`set_next_alarm()` in `board/timer.c` got its present form later, in "Fix the timer
+stopping for good after a delay". The commit message explains a mistake that is easy to
+make and hard to find.
+
+## Stage 3: memory
+
+**What it adds.** The MMU and the data cache are on, each area of memory has its own
+permissions, and there is a way to get memory while the kernel runs.
+
+**Read it in this order**
+
+1. `arch/mmu.h`: the memory map, in a comment.
+2. `arch/mmu.c`: how that map becomes a table the CPU understands.
+3. `arch/cpu.S`, `mmu_enable`: turning it on.
+4. `kernel/pages.c`: handing out memory, 4 KB at a time.
+5. `arch/cache.h`, then how `board/mailbox.c` uses it.
+
+**The idea to take away.** Every address the CPU uses now goes through a table. For
+the kernel, that table changes nothing about where things are, only what is allowed.
+In the next stage, each program gets a table of its own.
+
+**Try it.** `!2` reads through a null pointer and `!3` overwrites the kernel's code.
+Before this stage, neither was caught.
+
+**On the real Pi.** This is the stage where QEMU is the least help. It has no caches,
+so it can't show a missing flush, and it is less strict about how the MMU is turned
+on. If the kernel freezes after printing the `memory` line, the problem is in
+`mmu_init()`.
+
+## Stage 4: processes and system calls
+
+**What it adds.** Programs that are compiled separately from the kernel, run in user
+mode with memory of their own, and ask the kernel for everything else.
+
+**Read it in this order**
+
+1. `user/count.c`, then `write()` in `user/lib/syscalls.c`: a system call from the
+   program's side.
+2. `kernel/trap.c`, from `trap_handler()` down, then `kernel/syscall.c`: the same
+   call from the kernel's side.
+3. `arch/mmu.c`, from `set_entry()` down: a program's memory.
+4. `kernel/elf.c`: from a file to a program in memory.
+5. `kernel/process.c`, starting with `process_create()`, then `switch_to_next()`.
+6. `cpu_switch_stack` in `arch/cpu.S`: four instructions that change which process
+   is running.
+7. `kernel/tty.c`: waiting for a line of input while other processes run.
+
+**The idea to take away.** Every process has two stacks: one for the program, and one
+for when the kernel works on its behalf. Switching processes means switching kernel
+stacks. `process_create()` makes a new process by filling in a stack that looks as if
+it had been switched away from just before its first instruction.
+
+**Try it.** Change the address in `user/crash.c`: 0 is a null pointer, and writing to
+the address of `main` tries to change the program's own code.
+
+## Stage 5: files
+
+**What it adds.** Everything a program reads and writes is now a file: the terminal,
+a filesystem in memory, and the programs themselves, which are in `/bin`.
+
+**Read it in this order**
+
+1. `user/files.c`: what programs can do now.
+2. `include/file.h`: the interface that all kinds of files follow.
+3. `kernel/devices.c`: the simplest example of it.
+4. `kernel/file.c`: finding the right filesystem, and what is the same for all files.
+5. `kernel/ramfs.c`: a real filesystem.
+6. `kernel/syscall.c`: from a number to a `struct file`.
+7. `kernel/tar.c`: where the first files come from.
+
+**The idea to take away.** `read()` doesn't know what it's reading from. It follows a
+pointer to a function that the filesystem provided. That is how the next stage can
+add the SD card, and the one after it pipes, without changing a single program.
+
+**Try it.** Add a file to `user/files/`, and print it from `user/files.c`.
+
+## Stage 6: the SD card
+
+**What it adds.** The files on the SD card are at `/sd`, and can be read and changed.
+
+**Read it in this order**
+
+1. `user/card.c`: nothing in it is new, except that the paths start with `/sd`.
+2. `kernel/fatfs.c`: our file interface on one side, the FatFs library on the other.
+3. `board/sdcard.c`, from the bottom up: reading a block, sending a command, then
+   everything it takes to get the card started.
+4. `tools/make_card.c`: the same FatFs library, running on your computer.
+
+**The idea to take away.** There are three layers, and each one only knows the next.
+A filesystem turns files into numbered blocks, a driver turns blocks into commands,
+and the controller turns commands into signals on the wires.
+
+**Try it.** Run `make run` twice. The count goes up, because it is kept in
+`build/card.img`. The SD card driver uses one data wire and one block at a time. Using
+four wires, or many blocks per command, makes it several times faster.
+
+**On the real Pi.** `/sd` is the card you booted from, and programs can change it.
+QEMU's SD card is much more forgiving than a real one, so use a card with nothing
+important on it.
+
+## Stage 7: fork, exec, wait, pipes and a shell
+
+**What it adds.** Processes can start other processes and connect them, which is all
+it takes to write a shell. The kernel starts only one program, `/bin/init`.
+
+**Read it in this order**
+
+1. `run_pipeline()` in `user/sh.c`: how a shell uses `fork`, `exec`, `dup2`, `pipe` and
+   `wait`. Everything else in this stage exists to make this function work.
+2. `process_fork()` and `process_execute()` in `kernel/process.c`.
+3. `process_end()` and `process_wait_for_child()`: why a process that has ended stays
+   around until its parent asks about it.
+4. `kernel/pipe.c`: two processes waiting for each other.
+5. `process_signal()`, and `add_key()` in `kernel/tty.c`: what Ctrl-C does.
+6. `user/init.c`: the ancestor of every process.
+
+**The idea to take away.** `fork` makes a copy of the process and `exec` replaces its
+program. They are separate so that the shell can change things in between, such as
+where the output goes. The program that is started never needs to know.
+
+**Try it.** Type `help` for the list of commands. Then add one: any `.c` file in
+`user/` becomes a program in `/bin`. `fork` copies all of the program's memory, though
+usually `exec` throws the copy away right after. Real systems copy a page only when
+one of the two writes to it. `mmu_table_copy()` is the place to start.
+
+## Stage 8: newlib
+
+**What it adds.** Programs are ordinary C now. They have `printf`, `malloc`, `fopen`,
+`qsort` and the rest of the C library.
+
+**Read it in this order**
+
+1. `user/lib/syscalls.c`: the twenty or so functions that newlib is built on. Most of
+   them are a single line.
+2. `process_set_heap_end()` in `kernel/process.c`: where `malloc` gets its memory.
+3. `user/sort.c`: a normal C program that happens to run on this system.
+4. `user/posixtest.c`: what POSIX promises, as a list of checks.
+5. `user/fuzz.c`, then `copy_to_program()` in `kernel/syscall.c`: a program that tries
+   to crash the kernel, and a mistake that it found.
+
+**The idea to take away.** The kernel doesn't know what `printf` is. The C library
+turns it into `write`, just as `malloc` becomes "move the end of my heap". The small
+interface between the two is what POSIX describes.
+
+**Try it.** `ls /bin | sort | head 3`, `mandelbrot`, or `posixtest /tmp`. To run a
+program from the card without rebuilding the kernel, copy its `.elf` file from
+`build/user/` to a `bin` directory on the card, without the `.elf` at the end.
+
+## Stage 9: a USB keyboard
+
+**What it adds.** You can type on a keyboard that is plugged into the Pi, directly or
+through a hub, and plug it in and out at any time.
+
+**Read it in this order**
+
+1. `kernel/keyboard.c`: from "these keys are down" to characters.
+2. `find_keyboard()` in `kernel/usb.c`: how a computer finds out what was just plugged
+   in. All it knows at first is that there is something at address 0.
+3. `usb_control()` and `usb_poll()` in `board/usb_controller.c`: the two ways of talking
+   to a device.
+4. `watch()` in `kernel/usb.c`, and `process_start_kernel()`: a part of the kernel that
+   runs as a process, because it spends its time waiting.
+
+**The idea to take away.** USB devices never speak unless they are asked. When you press
+a key, nothing happens until the kernel's next question, up to a hundredth of a second
+later.
+
+**Try it.** Hold a key and look for `REPEAT_DELAY`. Or change the layout: the tables in
+`kernel/keyboard.c` are for American keyboards.
+
+**On the real Pi.** All of this runs at the two slower speeds of USB. A keyboard needs no
+more, and it avoids a special protocol for slow devices behind fast hubs, which QEMU
+can't test.
+
+## What is still missing
+
+This is a useful part of POSIX, not all of it. The larger gaps:
+
+| Missing | What it means |
+|---|---|
+| Signal handlers | Signals can end a process or be ignored, but not call a function |
+| Users and permissions | Everyone may do everything |
+| Threads, `mmap`, `select`, sockets | Programs that need them won't build |
+| `fcntl`, `O_CLOEXEC`, `dup` | Only `dup2` is there |
+| Terminal settings (`termios`) | No full-screen programs, such as editors |
+| A clock | Time starts at 0 when the Pi is turned on |
+| Hard and symbolic links | FAT doesn't have them either |
+| Floating-point hardware | Fractions work, but slowly |
+
+And one thing that isn't about POSIX: copying memory only when it's written to after a
+`fork`.

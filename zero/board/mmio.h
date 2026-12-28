@@ -1,6 +1,7 @@
 // Access to the BCM2835's memory-mapped peripherals.
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "arch/cpu.h"
@@ -24,3 +25,7 @@ static inline uint32_t mmio_read(uint32_t addr)
     cpu_dmb();
     return value;
 }
+
+// Waits until the bits in mask have the expected value. Returns false if that takes too
+// long.
+bool mmio_wait(uint32_t addr, uint32_t mask, uint32_t expected, uint32_t timeout_us);

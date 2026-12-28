@@ -1,26 +1,40 @@
 #include "arch/cpu.h"
-#include "console.h"
+#include "arch/mmu.h"
+#include "arch/trap.h"
+#include "file.h"
 #include "hal.h"
+#include "keyboard.h"
 #include "kprintf.h"
+#include "pages.h"
+#include "panic.h"
+#include "process.h"
 #include "screen.h"
+#include "tty.h"
+#include "usb.h"
 
-#define BLINK_INTERVAL_US 500000
+#define TICKS_PER_SECOND 100
+#define TICKS_PER_BLINK  (TICKS_PER_SECOND / 2)
 
 // Defined by linker.ld. Only their addresses mean anything.
 extern char __kernel_start[], __kernel_end[], __stack_bottom[], __stack_top[];
 
-static void echo(char c)
+// An archive with the first files, which user/ramdisk.S puts inside the kernel.
+extern const char ramdisk_start[], ramdisk_end[];
+
+// Runs inside the timer interrupt.
+static void tick(void)
 {
-    if (c == '\r') // the Enter key
-        kprintf("\n");
-    else if (c == '\b' || c == 0x7F) // Backspace, depending on the terminal
-        kprintf("\b \b");
-    else
-        console_putc(c);
+    static unsigned ticks;
+    ticks++;
+    if (ticks % TICKS_PER_BLINK == 0)
+        led_set(ticks / TICKS_PER_BLINK % 2);
+    process_tick();
+    keyboard_tick();
 }
 
 void kernel_main(void)
 {
+    trap_init(); // first, so that a crash anywhere below gets reported
     serial_init();
     led_init();
 
@@ -38,21 +52,32 @@ void kernel_main(void)
                 screen.height, screen.columns, screen.rows);
     else
         kprintf("  screen  not available\n");
+
+    // If anything about the memory map is wrong, the kernel freezes right here.
+    uintptr_t ram_end = memory_size();
+    kprintf("  memory  %lu MB\n", (unsigned long)(ram_end >> 20));
+    mmu_init(ram_end);
+    pages_init((uintptr_t)__kernel_end, ram_end);
+    kprintf("  mmu     on, %u pages available\n", (unsigned)pages_available());
+
+    int error = fatfs_mount();
+    if (error)
+        kprintf("  sd card not available (error %d)\n", -error);
+    else
+        kprintf("  sd card mounted at /sd\n");
+
+    usb_init();
+
     kprintf("  uptime  %llu us\n", (unsigned long long)timer_us());
-    kprintf("Ready. Text typed over the serial port appears here.\n");
 
-    bool led_on = false;
-    uint64_t last_blink = timer_us();
+    files_init();
+    tar_unpack(ramdisk_start, ramdisk_end);
+    int pid = process_start_first("/bin/init");
+    if (pid < 0)
+        panic("could not start /bin/init: error %d", -pid);
 
-    for (;;) {
-        int c = serial_try_getc();
-        if (c >= 0)
-            echo((char)c);
-
-        if (timer_us() - last_blink >= BLINK_INTERVAL_US) {
-            last_blink += BLINK_INTERVAL_US;
-            led_on = !led_on;
-            led_set(led_on);
-        }
-    }
+    usb_start_watching();
+    tty_init();
+    timer_every(1000000 / TICKS_PER_SECOND, tick);
+    process_run();
 }
