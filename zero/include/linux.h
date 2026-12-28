@@ -131,9 +131,13 @@ struct socket_address {
 #define FD_CLOEXEC 1
 
 // Requests for ioctl(), all about terminals.
+#define TIOCSCTTY  0x540E // () the process belongs to this terminal from now on
 #define TIOCGPGRP  0x540F // (int *group) which processes Ctrl-C stops
 #define TIOCSPGRP  0x5410 // (const int *group)
 #define TIOCGWINSZ 0x5413 // (struct window_size *size)
+#define TIOCSWINSZ 0x5414 // (const struct window_size *size)
+#define TIOCGPTN   0x80045430 // (int *number) for pseudo terminals
+#define TIOCSPTLCK 0x40045431 // (const int *lock)
 
 struct window_size {
     uint16_t rows, columns, width, height;

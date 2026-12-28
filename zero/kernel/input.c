@@ -27,7 +27,7 @@ void input_key(uint8_t key, uint8_t modifiers, char character, bool is_down)
 {
     if (!is_open) {
         if (is_down && character)
-            tty_key_typed(character);
+            tty_key_typed(&console, character);
         return;
     }
     add((struct input_event){

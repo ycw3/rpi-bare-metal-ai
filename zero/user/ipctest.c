@@ -5,8 +5,10 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <pty.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -307,11 +309,82 @@ static void test_poll(void)
     CHECK_ERROR(poll(NULL, 0, -1), EINTR);
 }
 
+// Terminals without a keyboard
+
+static int read_all(int fd, char *text, int size, const char *end)
+{
+    int length = 0;
+    struct pollfd request = { .fd = fd, .events = POLLIN };
+    while (length < size - 1 && !strstr(text, end) && poll(&request, 1, 2000) == 1) {
+        int count = read(fd, text + length, size - 1 - length);
+        if (count <= 0)
+            break;
+        length += count;
+        text[length] = '\0';
+    }
+    return length;
+}
+
+static int child_in_terminal(void)
+{
+    char line[64];
+    struct winsize size;
+    if (!isatty(0) || ioctl(0, TIOCGWINSZ, &size) < 0 || size.ws_col != 77)
+        return 1;
+    printf("name?\n");
+    if (!fgets(line, sizeof line, stdin))
+        return 2;
+    printf("hello %s", line);
+    fflush(stdout);
+    for (;;)
+        pause();
+}
+
+static void test_terminal(void)
+{
+    int fd, status;
+    char text[256] = "";
+    struct winsize size = { .ws_row = 20, .ws_col = 77 };
+    fflush(stdout);
+    pid_t pid = forkpty(&fd, NULL, NULL, &size);
+    if (pid == 0)
+        _exit(child_in_terminal());
+    CHECK(pid > 0 && read_all(fd, text, sizeof text, "name?\n") == 6);
+
+    // What is typed shows up, and can be corrected.
+    text[0] = '\0';
+    CHECK(write(fd, "Bob\x7f\x7f" "en\r", 8) == 8);
+    read_all(fd, text, sizeof text, "hello Ben\n");
+    CHECK(strcmp(text, "Bob\b \b\b \ben\nhello Ben\n") == 0);
+
+    CHECK(waitpid(pid, &status, WNOHANG) == 0 && write(fd, "\x03", 1) == 1); // Ctrl-C
+    CHECK(waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) && WTERMSIG(status) == SIGINT);
+    CHECK(read(fd, text, sizeof text) == 0); // nobody is left on the other side
+    close(fd);
+
+    // When the user goes away, so do the programs.
+    pid = forkpty(&fd, NULL, NULL, &size);
+    if (pid == 0)
+        _exit(child_in_terminal());
+    text[0] = '\0';
+    read_all(fd, text, sizeof text, "name?\n");
+    close(fd);
+    CHECK(waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) && WTERMSIG(status) == SIGHUP);
+
+    int terminals[10], count = 0;
+    while (count < 10 && (terminals[count] = posix_openpt(O_RDWR)) >= 0)
+        count++;
+    CHECK(count == 8 && errno == EAGAIN);
+    while (count > 0)
+        close(terminals[--count]);
+}
+
 int main(void)
 {
     test_shared_memory();
     test_shared_lock();
     test_sockets();
     test_poll();
+    test_terminal();
     return report_checks();
 }

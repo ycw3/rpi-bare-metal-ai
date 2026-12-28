@@ -244,6 +244,7 @@ static int make_call(struct trap_frame *frame)
     case SYS_WAIT4:           return sys_wait4(r[0], r[1], r[2], r[3]);
     case SYS_SETPGID:         return process_set_group(r[0], r[1]);
     case SYS_GETPGID:         return process_get_group(r[0]);
+    case SYS_SETSID:          process_set_group(0, 0); return current->group;
     case SYS_SET_TLS:         return sys_set_tls(r[0]);
     case SYS_UNAME:           return sys_uname(r[0]);
 

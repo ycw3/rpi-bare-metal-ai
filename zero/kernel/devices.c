@@ -1,39 +1,12 @@
 // The filesystem at /dev. Its files are devices: reading from /dev/console waits for
 // the user to type a line, and writing to it prints.
 
-#include "console.h"
 #include "file.h"
 #include "input.h"
 #include "kerrno.h"
 #include "kstring.h"
 #include "screen.h"
 #include "tty.h"
-
-static int console_read(struct file *file, void *buffer, size_t size)
-{
-    (void)file;
-    return tty_read(buffer, size);
-}
-
-static int console_poll(struct file *file)
-{
-    (void)file;
-    return tty_poll();
-}
-
-static int console_control(struct file *file, unsigned request, uintptr_t argument)
-{
-    (void)file;
-    return tty_control(request, argument);
-}
-
-static int console_write(struct file *file, const void *buffer, size_t size)
-{
-    (void)file;
-    for (size_t i = 0; i < size; i++)
-        console_putc(((const char *)buffer)[i]);
-    return size;
-}
 
 // /dev/null is empty, and forgets whatever is written to it.
 static int null_read(struct file *file, void *buffer, size_t size)
@@ -62,8 +35,9 @@ static const struct device {
 } devices[] = {
     {
         .name = "console",
-        .operations = { .read = console_read, .write = console_write, .info = device_info,
-                        .poll = console_poll, .control = console_control },
+        .operations = { .read = tty_read, .write = tty_write, .info = device_info,
+                        .poll = tty_poll, .control = tty_control },
+        .open = console_open,
     },
     {
         .name = "null",
@@ -122,11 +96,22 @@ static const struct device *find(const char *path)
     return NULL;
 }
 
+// The pseudo terminals come and go, so they aren't in the list.
+#define PROGRAM_TERMINALS "/pts/"
+
 static int open(const char *path, int flags, struct file *file)
 {
     if (kstrcmp(path, "/") == 0) {
         file->operations = &directory_operations;
         return (flags & O_ACCMODE) == O_RDONLY ? 0 : -EISDIR;
+    }
+    if (kstrcmp(path, "/ptmx") == 0) {
+        file->operations = &pseudo_user_operations;
+        return pseudo_user_open(file);
+    }
+    if (memcmp(path, PROGRAM_TERMINALS, sizeof PROGRAM_TERMINALS - 1) == 0) {
+        file->operations = &pseudo_program_operations;
+        return pseudo_program_open(file, path + sizeof PROGRAM_TERMINALS - 1);
     }
     const struct device *device = find(path);
     if (!device)

@@ -432,6 +432,28 @@ but rectangles, text, and the events that say where the mouse is.
 **Try it.** Run `win notepad /welcome.txt`. Alt and an underlined letter opens a menu. Copy
 something, and paste it into a second Notepad: the clipboard is a file in shared memory.
 
+## Stage 19: a terminal in a window
+
+**What it adds.** `terminal` is a window with a shell in it. Every program that prints text
+and reads lines works in there, without knowing that it's in a window.
+
+**Read it in this order**
+
+1. `struct terminal` in `include/tty.h`: there used to be one terminal, made of global
+   variables. Now there can be several.
+2. `kernel/pseudo_terminal.c`: a terminal where a program types instead of a person.
+3. `test_terminal()` in `user/ipctest.c`: both sides of it.
+4. `start_program()` and `read_output()` in `user/terminal.c`.
+
+**The idea to take away.** A program doesn't care whether its input and output are a keyboard
+and a screen, a file or a pipe. But a shell does need more than a pipe: someone has to show
+what is typed, handle Backspace, and stop programs with Ctrl-C. A pseudo terminal does all of
+that, and has a program at the other end.
+
+**Try it.** Start `win terminal`, and run `ps` in the window. Then close the window while
+`count 1000` is running. The program gets the signal `SIGHUP`, for "hang up": once, terminals
+were connected by telephone.
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:

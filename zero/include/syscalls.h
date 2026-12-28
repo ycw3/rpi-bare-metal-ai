@@ -33,6 +33,7 @@
 #define SYS_GETPPID         64  // () -> pid of the parent
 #define SYS_READLINK        85  // (path, buffer, size) -> length
 #define SYS_MUNMAP          91  // (address, size)
+#define SYS_SETSID          66  // () starts a new group -> its number
 #define SYS_SETITIMER       104 // (kind, struct alarm_time *new, struct alarm_time *old)
 #define SYS_GETITIMER       105 // (kind, struct alarm_time *time)
 #define SYS_WAIT4           114 // (pid, int *status, options, usage) -> pid

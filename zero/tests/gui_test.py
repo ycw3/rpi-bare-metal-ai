@@ -346,10 +346,61 @@ def test_notepad(desktop):
     desktop.passed("closing")
 
 
+def test_terminal(desktop):
+    light = {"color": "D0D0D0", "font": "fixed"}
+    desktop.start("win terminal")
+    desktop.wait_for_text("/$ ", **light)
+    desktop.press("echo typed; ps | wc\r")
+    desktop.wait_for_text("typed", count=2, **light)
+    desktop.press("count 1000\r")
+    desktop.wait_for_text("counts 3", **light)
+    desktop.press_keys("ctrl", "c")
+    desktop.wait_for_text("^C", **light)
+    desktop.press("echo $?\r")
+    desktop.wait_for_text("130", **light)
+    desktop.passed("running programs")
+
+    # More than fits, then back up with the wheel and down by typing.
+    desktop.press("ls /bin\r")
+    desktop.wait_for_text("winfile", count=0, **light)
+    desktop.wait_for_text("wc", **light)
+    desktop.wait_for_text("typed", count=0, **light)
+    desktop.move_to(300, 200)
+    for _ in range(12):
+        desktop.press_mouse("wheel-up")
+        desktop.release_mouse("wheel-up")
+    desktop.wait_for_text("typed", count=2, **light)
+    desktop.press("cat\r")
+    desktop.wait_for_text("typed", count=0, **light)
+    desktop.passed("scrolling")
+
+    # Copy a word from Notepad into cat, which repeats it.
+    desktop.run_command("echo copied > /tmp/c", "")
+    desktop.type("notepad /tmp/c &\r")
+    desktop.wait_for_text("Notepad - c", color=WHITE)
+    x, y = desktop.wait_for_text("copied", font="fixed")
+    desktop.click(x, y, times=2)
+    desktop.press_keys("ctrl", "c")
+    desktop.press_keys("alt", "f4")
+    desktop.wait_for_text("Terminal", color=WHITE)
+    desktop.click_text("dit")
+    desktop.click_text("aste")
+    desktop.press("\r")
+    desktop.wait_for_text("copied", count=2, **light)
+    desktop.passed("pasting")
+
+    # The window closes together with the shell.
+    desktop.press_keys("ctrl", "d")
+    desktop.press("exit\r")
+    desktop.wait_for_pixel(620, 470, BLACK)
+    desktop.passed("closing")
+
+
 TESTS = {
     "windows": test_windows,
     "several programs": test_many_programs,
     "Notepad": test_notepad,
+    "terminal": test_terminal,
 }
 
 

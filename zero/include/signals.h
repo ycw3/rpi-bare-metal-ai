@@ -12,6 +12,7 @@
 
 struct process;
 
+#define SIGHUP   1  // the terminal is gone
 #define SIGINT   2  // Ctrl-C
 #define SIGILL   4  // ran something that isn't an instruction
 #define SIGBUS   7  // used an address that isn't aligned
