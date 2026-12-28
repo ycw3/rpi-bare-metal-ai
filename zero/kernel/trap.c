@@ -1,6 +1,7 @@
 #include "arch/trap.h"
 
 #include "arch/cpu.h"
+#include "hal.h"
 #include "kprintf.h"
 #include "panic.h"
 
@@ -38,9 +39,6 @@ static void print_cause(const struct trap_frame *frame, unsigned kind)
         kprintf("tried to %s address 0x%08lx: %s", status & (1 << 11) ? "write" : "read",
                 (unsigned long)cpu_data_fault_address(), fault_reason(status));
         break;
-    default:
-        kprintf("unexpected interrupt");
-        break;
     }
 }
 
@@ -57,6 +55,11 @@ static void print_registers(const struct trap_frame *frame)
 
 void trap_handler(struct trap_frame *frame, unsigned kind)
 {
+    if (kind == TRAP_INTERRUPT) {
+        interrupts_dispatch();
+        return;
+    }
+
     kprintf("\n*** Kernel crash: ");
     print_cause(frame, kind);
     print_registers(frame);

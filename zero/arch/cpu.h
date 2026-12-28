@@ -40,3 +40,40 @@ static inline uint32_t cpu_fetch_fault_status(void)
     __asm__ volatile("mrc p15, 0, %0, c5, c0, 1" : "=r"(status));
     return status;
 }
+
+// Interrupts are blocked while the kernel starts. cpu_interrupts_block() also
+// returns whether they were on, so that code which needs them off for a moment can
+// put things back as they were:
+//
+//     uint32_t before = cpu_interrupts_block();
+//     ...
+//     cpu_interrupts_restore(before);
+#define CPSR_INTERRUPTS_BLOCKED (1u << 7)
+
+static inline uint32_t cpu_interrupts_block(void)
+{
+    uint32_t cpsr;
+    __asm__ volatile("mrs %0, cpsr\n\tcpsid i" : "=r"(cpsr) : : "memory");
+    return cpsr & CPSR_INTERRUPTS_BLOCKED;
+}
+
+static inline void cpu_interrupts_restore(uint32_t before)
+{
+    if (!(before & CPSR_INTERRUPTS_BLOCKED))
+        __asm__ volatile("cpsie i" : : : "memory");
+}
+
+static inline void cpu_interrupts_allow(void)
+{
+    __asm__ volatile("cpsie i" : : : "memory");
+}
+
+// Sleeps until a device asks for attention. This works even while interrupts are
+// blocked, which avoids a trap: if you check for work, find none, and an interrupt
+// arrives before you fall asleep, you wake up straight away.
+static inline void cpu_wait_for_interrupt(void)
+{
+    __asm__ volatile("mcr p15, 0, %0, c7, c10, 4\n\t" // finish all memory writes
+                     "mcr p15, 0, %0, c7, c0, 4"
+                     : : "r"(0) : "memory");
+}

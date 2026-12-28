@@ -5,7 +5,8 @@
 #include "kprintf.h"
 #include "screen.h"
 
-#define BLINK_INTERVAL_US 500000
+#define TICKS_PER_SECOND 100
+#define TICKS_PER_BLINK  (TICKS_PER_SECOND / 2)
 
 // Defined by linker.ld. Only their addresses mean anything.
 extern char __kernel_start[], __kernel_end[], __stack_bottom[], __stack_top[];
@@ -20,6 +21,15 @@ static void echo(char c)
         kprintf("\b \b");
     else
         console_putc(c);
+}
+
+// Runs inside the timer interrupt.
+static void tick(void)
+{
+    static unsigned ticks;
+    ticks++;
+    if (ticks % TICKS_PER_BLINK == 0)
+        led_set(ticks / TICKS_PER_BLINK % 2);
 }
 
 void kernel_main(void)
@@ -46,18 +56,10 @@ void kernel_main(void)
     kprintf("Ready. Text typed over the serial port appears here.\n");
     kprintf("Type ! to crash on purpose.\n");
 
-    bool led_on = false;
-    uint64_t last_blink = timer_us();
+    console_init();
+    timer_every(1000000 / TICKS_PER_SECOND, tick);
+    cpu_interrupts_allow();
 
-    for (;;) {
-        int c = serial_try_getc();
-        if (c >= 0)
-            echo((char)c);
-
-        if (timer_us() - last_blink >= BLINK_INTERVAL_US) {
-            last_blink += BLINK_INTERVAL_US;
-            led_on = !led_on;
-            led_set(led_on);
-        }
-    }
+    for (;;)
+        echo(console_getc());
 }

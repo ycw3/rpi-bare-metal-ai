@@ -10,7 +10,8 @@ extern const char board_name[];
 // Serial port.
 void serial_init(void);
 void serial_putc(char c);
-int serial_try_getc(void); // next received byte, or -1 if there is none
+// Calls handler from the interrupt for each byte that arrives.
+void serial_on_input(void (*handler)(char c));
 
 // Display. Each pixel is 0xFFRRGGBB.
 struct framebuffer {
@@ -28,3 +29,8 @@ void led_set(bool on);
 // Time since power-on.
 uint64_t timer_us(void);
 void delay_us(uint32_t us);
+// Calls handler from the timer interrupt, again and again.
+void timer_every(uint32_t interval_us, void (*handler)(void));
+
+// Runs the handlers for all devices that are asking for attention.
+void interrupts_dispatch(void);
