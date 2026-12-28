@@ -382,6 +382,33 @@ makes windows possible that overlap.
 
 **Try it.** Change an icon, or draw your own. Then add it to the list in `user/picture.c`.
 
+## Stage 17: windows
+
+**What it adds.** The fourth stage towards windows, and here they are. `win` is a program
+that has the screen, the keyboard and the mouse, and shows the windows of all others. They
+can overlap, and be moved, resized, minimized and maximized. It looks and works a lot like
+Windows 3.1 did in 1992.
+
+**Read it in this order**
+
+1. `user/doodle.c`: a program with a window.
+2. `user/gui/protocol.h`: what programs and the window server say to each other.
+3. `make_canvas()` and `run_once()` in `user/gui/window.c`: the program's side.
+4. `run()` and `handle_message()` in `user/win/main.c`: the server's side.
+5. `paint()` in `user/win/paint.c`: from many windows to one picture.
+6. `press()`, `move()` and `release()` in `user/win/input.c`: what the user is doing.
+7. `user/gui/frame.c`: borders and buttons are only rectangles.
+
+**The idea to take away.** Each program draws into memory of its own, and never needs to know
+whether its window can be seen. Only the server knows where the windows are. In the real
+Windows 3.1, all programs shared the same memory and took turns, so one that crashed or got
+stuck could stop everything. Here, each one is a process, and nothing that it does can hurt
+the others.
+
+**Try it.** Run `win sh -c 'doodle & doodle'`. Then type `crash window` in the terminal that
+QEMU runs in, and see what still works. Alt+Tab switches between windows, and Alt+F4 closes
+one. The second time, that works even if the program is stuck.
+
 ## What is still missing
 
 This is a useful part of POSIX, not all of it. The larger gaps:

@@ -104,12 +104,13 @@ screen /dev/cu.usbserial-0001 115200
 | `linker.ld` | Where the kernel's parts go in memory |
 | `sdcard/config.txt` | Settings for the Pi's firmware |
 | `user/` | Programs: each `.c` file becomes a command |
-| `user/gui/` | The library for programs that draw: rectangles, text, icons |
+| `user/gui/` | The library for programs that have windows: rectangles, text, icons, frames |
+| `user/win/` | The window server, which puts the windows of all programs on the screen |
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
 | `third_party/` | FatFs, for the SD card's filesystem, and musl, the C library for programs |
 | `docs/` | The code walkthrough: its two pages, the parts they share, and the script that builds them |
-| `tests/` | The tests: `boot_test.py` runs the system in QEMU, the others run on your computer |
+| `tests/` | The tests: `boot_test.py` and `gui_test.py` run the system in QEMU, the others run on your computer |
 
 The drivers follow the
 [BCM2835 peripherals datasheet](https://datasheets.raspberrypi.com/bcm2835/bcm2835-peripherals.pdf).

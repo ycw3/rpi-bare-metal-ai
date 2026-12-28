@@ -199,8 +199,9 @@ static void run_pipeline(struct command *commands, int count, int background)
         && run_builtin(&commands[0]))
         return;
 
+    pid_t pids[MAX_COMMANDS];
+    int started = 0;
     int group = 0; // the pid of the first one
-    pid_t last = 0;
     int input = 0; // where the next command reads from
     for (int i = 0; i < count; i++) {
         int fds[2] = { -1, 1 };
@@ -248,20 +249,22 @@ static void run_pipeline(struct command *commands, int count, int background)
             group = pid;
         if (interactive)
             setpgid(pid, group); // both do this, since either may be first
-        last = pid;
+        pids[started++] = pid;
     }
     if (input != 0)
         close(input);
 
     if (background) {
-        printf("[%d]\n", last);
+        if (started > 0)
+            printf("[%d]\n", pids[started - 1]);
         return;
     }
 
-    int status;
-    pid_t pid;
-    while (last && (pid = waitpid(interactive ? -group : -1, &status, 0)) > 0) {
-        if (pid != last)
+    // Wait for all of them, but not for others that are still running in the background. The
+    // result is that of the last one.
+    for (int i = 0; i < started; i++) {
+        int status;
+        if (waitpid(pids[i], &status, 0) < 0 || i + 1 < started)
             continue;
         last_result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
         if (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT)

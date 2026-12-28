@@ -5,6 +5,7 @@
 //   crash null       reads through a null pointer
 //   crash code       overwrites its own code
 //   crash stack      runs instructions on its stack
+//   crash window     opens a window and then gets stuck
 //   crash kernel N   makes the kernel itself crash, for testing. N is 1, 2 or 3.
 
 #include <stdint.h>
@@ -12,7 +13,24 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gui/window.h"
 #include "user.h"
+
+static void get_stuck(void *unused)
+{
+    (void)unused;
+    for (;;)
+        ;
+}
+
+static void open_stuck_window(void)
+{
+    struct window *window = window_open("Stuck", ANYWHERE, ANYWHERE, 200, 100, WINDOW_NORMAL);
+    if (window) {
+        gui_every(100, get_stuck, NULL); // when it has been shown
+        gui_run();
+    }
+}
 
 int main(int argc, char **argv)
 {
@@ -21,6 +39,8 @@ int main(int argc, char **argv)
 
     if (strcmp(how, "kernel") == 0) {
         crash_kernel(argc > 2 ? atoi(argv[2]) : 1);
+    } else if (strcmp(how, "window") == 0) {
+        open_stuck_window();
     } else if (strcmp(how, "null") == 0) {
         address = 0;
         (void)*(volatile int *)address;

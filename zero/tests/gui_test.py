@@ -1,0 +1,290 @@
+"""Uses the window system in QEMU with a mouse and a keyboard, like a person would.
+
+To know what is on the screen, it draws the text that it is looking for with the same fonts,
+and searches the screenshot for exactly those pixels.
+
+Usage: gui_test.py <build directory> <QEMU command line>
+("make test-gui" fills it in)
+"""
+
+import concurrent.futures
+import os
+import re
+import sys
+import time
+import traceback
+
+from machine import PROMPT, TIMEOUT_SECONDS, Machine
+
+BLACK, WHITE, NAVY, SILVER = "000000", "FFFFFF", "000080", "C0C0C0"
+
+USB = [
+    "usb-hub,port=1",
+    "usb-kbd,port=1.1,usb_version=1",
+    "usb-mouse,port=1.2,usb_version=1",
+]
+
+
+def load_fonts():
+    """Returns {font: {character: (width, rows)}}. The leftmost pixel is the highest bit."""
+    directory = os.path.join(os.path.dirname(__file__), "../user/gui")
+    with open(os.path.join(directory, "fonts.c")) as file:
+        source = file.read()
+    fonts = {}
+    for name in ("bold", "plain"):
+        table = re.search(rf"{name}_glyphs\[.*?\] = \{{\n(.*?)\n\}};", source, re.DOTALL)[1]
+        glyphs = re.findall(r"\{ (\d+), \{ (.*?) \} \},", table, re.DOTALL)
+        assert len(glyphs) == 95, (name, len(glyphs))
+        fonts[name] = {
+            chr(32 + i): (int(width), [int(row, 0) for row in rows.replace("\n", " ").split(",")])
+            for i, (width, rows) in enumerate(glyphs)
+        }
+    with open(os.path.join(directory, "../../kernel/font.c")) as file:
+        rows = [int(value, 16) << 8 for value in re.findall(r"0x([0-9a-f]{2}),", file.read())]
+    fonts["fixed"] = {chr(32 + i): (8, rows[i * 16 : i * 16 + 16]) for i in range(95)}
+    return fonts
+
+
+FONTS = load_fonts()
+
+
+def draw_text(text, font):
+    """Returns rows of "1" and "0"."""
+    glyphs = [FONTS[font][c] for c in text]
+    return [
+        "".join(f"{rows[y]:016b}"[:width] for width, rows in glyphs)
+        for y in range(len(glyphs[0][1]))
+    ]
+
+
+class Desktop(Machine):
+    """A machine where the window system is running. (x, y) are always pixels."""
+
+    def start(self, command="win"):
+        self.wait_for(PROMPT)
+        self.type(f"{command} &\r")
+        self.wait_for(PROMPT)
+        self.x = self.y = 200  # where the pointer is at first
+
+    def move_to(self, x, y):
+        self.move_mouse(x - self.x, y - self.y)
+        # Large movements take several reports, 100 times a second.
+        time.sleep(0.05 + max(abs(x - self.x), abs(y - self.y)) / 127 * 0.015)
+        self.x, self.y = x, y
+
+    def click(self, x, y, button="left", times=1):
+        self.move_to(x, y)
+        for _ in range(times):
+            self.press_mouse(button)
+            self.release_mouse(button)
+
+    def drag(self, x, y, to_x, to_y):
+        self.move_to(x, y)
+        self.press_mouse("left")
+        self.move_to((x + to_x) // 2, (y + to_y) // 2)
+        self.move_to(to_x, to_y)
+        self.release_mouse("left")
+
+    def press_keys(self, *keys):
+        """All at the same time, with QEMU's names for them."""
+        self.command(
+            "send-key",
+            keys=[{"type": "qcode", "data": key} for key in keys],
+            **{"hold-time": 50},
+        )
+        time.sleep(0.12)
+
+    def find_text(self, text, color=BLACK, font="bold"):
+        """Returns the places of this text, as (x, y) of the middle, from top to bottom."""
+        data = self.take_screenshot()
+        wanted = bytes.fromhex(color)
+        pattern = draw_text(text, font)
+        first = next(y for y, row in enumerate(pattern) if "1" in row)
+        width, stride = len(pattern[0]), self.width * 3
+        cache = {}
+
+        def bits(y):
+            if y not in cache:
+                row = data[y * stride : (y + 1) * stride] if 0 <= y < self.height else b""
+                cache[y] = "".join(
+                    "1" if row[i : i + 3] == wanted else "0" for i in range(0, len(row), 3)
+                )
+            return cache[y]
+
+        found = []
+        for y in range(self.height):
+            x = bits(y).find(pattern[first])
+            while x >= 0:
+                if all(
+                    bits(y - first + i)[x : x + width] == row
+                    for i, row in enumerate(pattern)
+                    if "1" in row
+                ):
+                    found.append((x + width // 2, y - first + len(pattern) // 2))
+                x = bits(y).find(pattern[first], x + 1)
+        return found
+
+    def wait_for_text(self, text, color=BLACK, font="bold", count=1, where=lambda x, y: True):
+        """Waits until the text is there this many times, counting only the places that
+        `where` accepts. Returns the first one."""
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        while (
+            len(found := [at for at in self.find_text(text, color, font) if where(*at)]) != count
+        ):
+            if time.monotonic() > deadline:
+                self.fail(f"{text!r} is there {len(found)} times instead of {count}")
+        return found[0] if found else None
+
+    def click_text(self, text, times=1, **options):
+        self.click(*self.wait_for_text(text, **options), times=times)
+
+    def fail(self, reason):
+        # Look at who called this too: that is the step that didn't work.
+        lines = [frame.lineno for frame in traceback.extract_stack() if frame.name.startswith("test")]
+        path = os.path.abspath(f"{sys.argv[1]}/failed-{self.name.replace(' ', '-')}.ppm")
+        self.command("screendump", filename=path)
+        sys.exit(f"FAIL: {self.name}, line {lines[-1]}: {reason}. The screen is in {path}")
+
+    def run_command(self, command, expected):
+        """In the shell, which is still there on the serial port."""
+        self.type(command + "\r")
+        self.wait_for(f"{command}\n{expected}{PROMPT}".replace("\n", "\r\n"))
+
+
+# In every window, the title bar is 18 pixels high, inside a border of 4 pixels. The first
+# window opens at (40, 30), and each further one 28 pixels away from the last.
+
+
+def test_windows(desktop):
+    desktop.start("win doodle")
+    title = desktop.wait_for_text("Doodle", color=WHITE)
+
+    # Move it by its title bar, but not where the pointer would cover the text. While that
+    # happens, only an outline moves.
+    desktop.drag(title[0] + 80, title[1], title[0] + 140, title[1] + 25)
+    desktop.wait_for_text(
+        "Doodle", color=WHITE, where=lambda x, y: (x, y) == (title[0] + 60, title[1] + 25)
+    )
+    # The window is at (100, 55) now. Draw something.
+    desktop.drag(200, 200, 300, 200)
+    desktop.wait_for_pixel(250, 200, BLACK)
+    desktop.wait_for_pixel(250, 210, WHITE)
+
+    # Make it larger from the right side, and smaller from the bottom left corner.
+    right, bottom = 100 + 488 - 2, 55 + 355 - 2
+    desktop.wait_for_pixel(right + 10, 300, SILVER)
+    desktop.drag(right, 300, right + 40, 300)
+    desktop.wait_for_pixel(right + 30, 300, "808080")  # outside of the paper
+    desktop.drag(102, bottom, 142, bottom - 60)
+    desktop.wait_for_pixel(110, 200, SILVER)
+    desktop.wait_for_pixel(300, bottom - 20, SILVER)
+    desktop.passed("moving, resizing and drawing")
+
+    # Maximize and back, with the button and with a double click.
+    right = 626 + 2
+    desktop.click(right - 12, 55 + 13)
+    desktop.wait_for_pixel(2, 440, "808080")
+    desktop.wait_for_pixel(5, 200, WHITE)
+    desktop.click(200, 8, times=2)
+    desktop.wait_for_pixel(2, 440, SILVER)
+    desktop.wait_for_text("Doodle", color=WHITE)
+
+    # Minimize, and back.
+    desktop.click(right - 32, 55 + 13)
+    icon = desktop.wait_for_text("Doodle", font="plain", where=lambda x, y: y > 440)
+    desktop.click(icon[0], icon[1] - 20, times=2)
+    desktop.wait_for_text("Doodle", color=WHITE)
+
+    # The same with the menu in the corner. The first item is disabled.
+    desktop.click(142 + 12, 55 + 13)
+    desktop.wait_for_text("Restore".replace("R", ""), color="808080")
+    desktop.click_text("Mi")
+    desktop.wait_for_text("Doodle", font="plain")
+    desktop.press_keys("alt", "tab")
+    desktop.wait_for_text("Doodle", color=WHITE)
+    desktop.passed("maximizing and minimizing")
+
+    # The drawing has survived all of that. When the program ends, so does everything.
+    desktop.wait_for_pixel(260, 200, BLACK)
+    desktop.click(142 + 12, 55 + 13)
+    desktop.click_text("lose")
+    desktop.type("\r")
+    desktop.wait_for("finished")
+    desktop.wait_for_pixel(300, 300, BLACK)
+    desktop.passed("closing")
+
+
+def test_many_programs(desktop):
+    # The pauses make sure that the windows open in this order.
+    desktop.start("win sh -c 'doodle & sleep 1; doodle & sleep 1; doodle; sleep 1000'")
+    desktop.wait_for_text("Doodle", count=2)  # these are inactive
+    desktop.wait_for_text("Doodle", color=WHITE)
+    # Bring the first one to the front.
+    desktop.click(50, 250)
+    desktop.wait_for_text("Doodle", color=WHITE, where=lambda x, y: y < 50)
+    desktop.wait_for_pixel(150, 230, WHITE)
+    desktop.press_keys("alt", "tab")
+    desktop.wait_for_text("Doodle", color=WHITE, where=lambda x, y: y > 80)
+    desktop.passed("switching between programs")
+
+    # End one from the outside, and one by asking it.
+    desktop.type("ps\r")
+    listing = desktop.wait_for(re.compile(r"  pid parent(.*\r\n)*/\$ "))[0].decode()
+    pids = [int(line.split()[0]) for line in listing.splitlines() if "doodle" in line]
+    assert len(pids) == 3, listing
+    desktop.run_command(f"kill {pids[0]}", "")
+    desktop.wait_for_text("Doodle", count=1)
+    desktop.press_keys("alt", "f4")
+    desktop.wait_for_text("Doodle", count=0)
+    desktop.wait_for_text("Doodle", color=WHITE)
+    desktop.passed("ending programs")
+
+    # One that is stuck doesn't get in the way of the others, and can be closed all the same.
+    desktop.run_command("echo still here", "still here\n")
+    desktop.type("crash window &\r")
+    desktop.wait_for_text("Stuck", color=WHITE)
+    desktop.press_keys("alt", "tab")
+    x, y = desktop.wait_for_text("Doodle", color=WHITE)
+    desktop.drag(x + 80, y, x + 90, y + 200)
+    desktop.wait_for_text("Doodle", color=WHITE, where=lambda _, now: now == y + 200)
+    desktop.press_keys("alt", "tab")
+    desktop.wait_for_text("Stuck", color=WHITE)
+    desktop.press_keys("alt", "f4")
+    time.sleep(0.3)
+    desktop.wait_for_text("Stuck", color=WHITE)  # it didn't notice
+    desktop.press_keys("alt", "f4")
+    desktop.wait_for_text("Stuck", color=WHITE, count=0)
+    desktop.passed("a program that is stuck")
+
+    # If the window server itself ends, the text screen comes back.
+    desktop.type("ps\r")
+    server = desktop.wait_for(re.compile(r" (\d+) +\d+ +\d+ +\d+ \w+ +win\r\n"))[1].decode()
+    desktop.wait_for(PROMPT)
+    desktop.run_command(f"kill {server}", "")
+    desktop.wait_for_pixel(300, 460, BLACK)
+    time.sleep(0.5)
+    desktop.type("ps\r")
+    listing = desktop.wait_for(re.compile(r"  pid parent(.*\r\n)*/\$ "))[0].decode()
+    # Some may still be listed as "ended", because their parent hasn't asked about them.
+    assert not re.search(r"(running|waiting) +doodle", listing), listing
+    desktop.passed("ending the window server")
+
+
+def main():
+    build, *command = sys.argv[1:]
+
+    def run(test, name, width=640, height=480, card=None):
+        with Desktop(name, command, width, height, card, USB) as desktop:
+            test(desktop)
+
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        tests = [
+            pool.submit(run, test_windows, "windows"),
+            pool.submit(run, test_many_programs, "several programs"),
+        ]
+        for test in tests:
+            test.result()
+    print("PASS: GUI test")
+
+
+main()
