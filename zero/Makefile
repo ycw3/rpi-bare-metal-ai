@@ -27,7 +27,8 @@ LDFLAGS  := $(CPUFLAGS) -nostdlib -static -T linker.ld -Wl,--build-id=none
 
 SOURCES := $(wildcard arch/*.S arch/*.c board/*.c kernel/*.c) \
            third_party/fatfs/ff.c third_party/fatfs/ffunicode.c
-OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES)) $(BUILD)/user/ramdisk.S.o
+KERNEL_OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES))
+OBJECTS        := $(KERNEL_OBJECTS) $(BUILD)/user/ramdisk.S.o
 
 .PHONY: all run debug gdb test test-boot test-gui test-printf test-path disasm sdcard docs where clean help
 
@@ -39,7 +40,9 @@ $(IMG): $(ELF)
 $(ELF): $(OBJECTS) linker.ld
 	$(CROSS)gcc $(LDFLAGS) -o $@ $(OBJECTS) -lgcc
 
-$(BUILD)/%.o: % Makefile
+# Only for these files. Programs have a rule of their own further down, and if this one
+# matched them too, old versions of make would use it, because it comes first.
+$(KERNEL_OBJECTS): $(BUILD)/%.o: % Makefile
 	@mkdir -p $(dir $@)
 	$(CROSS)gcc $(CFLAGS) -c $< -o $@
 
