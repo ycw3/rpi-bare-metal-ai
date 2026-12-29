@@ -9,7 +9,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "escape.h"
 #include "file.h"
+#include "linux.h"
 
 // Characters that have been typed but not handled yet. An interrupt may add them at one end
 // while a program takes them from the other. The counters only ever go up; the remainder
@@ -21,7 +23,10 @@ struct terminal {
     char keys[KEYS_SIZE];
     volatile unsigned keys_added, keys_taken;
 
+    struct terminal_settings settings;
+
     // The line being typed or handed out.
+    struct escape_parser typed_escape; // arrow keys and so on
     char line[LINE_SIZE];
     size_t line_length, line_used;
     bool line_is_complete;
@@ -29,14 +34,16 @@ struct terminal {
 
     int foreground; // the group of processes that Ctrl-C stops
 
+    struct window_size size; // zeros for the real terminal mean the size of the screen
+
     // For pseudo terminals. See pseudo_terminal.c.
-    struct pipe *output; // what programs have printed, or NULL for the real terminal
-    struct window_size size;
+    struct pipe *output;     // what programs have printed, or NULL for the real terminal
     bool is_used, has_user; // the program that takes the place of the user
     int programs;           // how many times the other side is open
 };
 
 extern struct terminal console;
+extern const struct terminal_settings default_settings;
 
 void tty_init(void);
 
@@ -45,7 +52,7 @@ void tty_key_typed(struct terminal *terminal, char c);
 
 // Shows what has been typed, and lets the user correct it with Backspace. Returns whether a
 // line is complete. This never waits. Someone has to call this, or one of the two below, for
-// the user to see what they type.
+// the user to see what they type. It does nothing if the program wants single keys.
 bool tty_edit_line(struct terminal *terminal);
 
 // These are for struct file_operations. The file's data is the terminal.
@@ -53,6 +60,9 @@ bool tty_edit_line(struct terminal *terminal);
 // Reading waits for a complete line, and returns it, or as much of it as fits. The rest is
 // returned by the next call. It returns 0, meaning "end of file", for Ctrl-D on an empty
 // line.
+//
+// A program that wants to react to single keys, such as an editor, can change that with
+// tcsetattr(). Then reading returns what has been typed so far, without showing it.
 //
 // Ctrl-C stops the processes in the foreground group. If they all ignore that, as a
 // shell does, it starts a new line instead, and the reader gets an empty one.

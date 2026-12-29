@@ -173,6 +173,8 @@ static int make_call(struct trap_frame *frame)
     case SYS_LSEEK:          return sys_lseek(r[0], r[1], r[2]);
     case SYS_LLSEEK:         return sys_llseek(r[0], r[1], r[2], r[3], r[4]);
     case SYS_POLL:           return sys_poll(r[0], r[1], r[2]);
+    case SYS_SELECT:         return sys_select(r[0], r[1], r[2], r[3], r[4]);
+    case SYS_PSELECT6:       return sys_pselect6(r[0], r[1], r[2], r[3], r[4], r[5]);
     case SYS_OPEN:           return sys_open(r[0], r[1]);
     case SYS_CLOSE:          return sys_close(r[0]);
     case SYS_DUP:            return sys_dup(r[0]);
@@ -210,6 +212,7 @@ static int make_call(struct trap_frame *frame)
     case SYS_MMAP2:          return sys_mmap2(r[0], r[1], r[2], r[3], r[4], r[5]);
     case SYS_MUNMAP:         return sys_munmap(r[0], r[1]);
     case SYS_MPROTECT:       return sys_mprotect(r[0], r[1], r[2]);
+    case SYS_CACHEFLUSH:     return sys_cacheflush(r[0], r[1], r[2]);
     case SYS_MSYNC:          return 0; // shared memory never differs from its file
 
     case SYS_CLOCK_GETTIME64: return sys_clock_gettime64(r[0], r[1]);

@@ -130,7 +130,30 @@ struct socket_address {
 
 #define FD_CLOEXEC 1
 
+// How a terminal behaves: struct termios. There are many more settings, but most are for
+// machines that are connected with a cable, or for paper.
+struct terminal_settings {
+    uint32_t input, output, control, local; // one bit for each setting
+    uint8_t unused;
+    uint8_t special[19]; // characters that do something, and two numbers
+};
+
+#define ICRNL  0x0100 // in input: the Enter key means \n
+#define ISIG   0x0001 // in local: Ctrl-C stops the program
+#define ICANON 0x0002 // the user edits a line, and the program gets it when it's complete
+#define ECHO   0x0008 // what is typed shows up
+
+// The two numbers are for when ICANON is off: how many characters a program wants at least, and
+// how long to wait if it's 0, in tenths of a second.
+#define VTIME 5
+#define VMIN  6
+
 // Requests for ioctl(), all about terminals.
+#define TCGETS     0x5401 // (struct terminal_settings *settings)
+#define TCSETS     0x5402 // (const struct terminal_settings *settings) right away,
+#define TCSETSW    0x5403 // after everything has been shown, which is the same here,
+#define TCSETSF    0x5404 // and also forgets what has been typed but not read
+#define TCFLSH     0x540B // (which) forgets what has been typed
 #define TIOCSCTTY  0x540E // () the process belongs to this terminal from now on
 #define TIOCGPGRP  0x540F // (int *group) which processes Ctrl-C stops
 #define TIOCSPGRP  0x5410 // (const int *group)
@@ -143,8 +166,10 @@ struct window_size {
     uint16_t rows, columns, width, height;
 };
 
-#define CLOCK_REALTIME  0
-#define CLOCK_MONOTONIC 1
+#define CLOCK_REALTIME    0
+#define CLOCK_MONOTONIC   1
+#define CLOCK_PROCESS_CPU 2 // for how long this process has kept the CPU busy
+#define CLOCK_THREAD_CPU  3 // the same for this thread
 
 #define TIMER_ABSTIME 1 // sleep until this time, instead of for this long
 
@@ -207,6 +232,16 @@ struct signal_info {
 #define SEGV_MAPERR 1 // and SIGSEGV: nothing is there,
 #define SEGV_ACCERR 2 // or it isn't allowed
 
+// The registers of the floating-point unit, as part of the next structure. There is room for
+// 32, but this CPU has only half of them.
+struct signal_floats {
+    uint32_t kind, size;
+    uint64_t registers[32];
+    uint32_t status, unused[4];
+};
+
+#define SIGNAL_FLOATS_KIND 0x56465001
+
 // ...and as its third, ucontext_t.
 struct signal_context {
     uint32_t flags, next, stack[3];
@@ -215,7 +250,8 @@ struct signal_context {
     uint32_t fault_address;
     uint64_t blocked;
     uint32_t unused[30];
-    uint64_t floating_point_registers[64];
+    struct signal_floats floats;
+    uint64_t unused_too[28];
 };
 
 // For setitimer(). An alarm goes off after the time in value, and then again and again if
@@ -237,4 +273,5 @@ struct alarm_time {
 #define FACT_FEATURES     16 // what the CPU can do, one bit for each thing
 #define FACT_RANDOM       25 // the address of 16 random bytes
 
+#define FEATURE_FLOATS         (1u << 6)  // it has a floating-point unit
 #define FEATURE_THREAD_POINTER (1u << 15) // it has a register for the thread pointer

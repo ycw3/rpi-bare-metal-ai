@@ -2,10 +2,12 @@
 // the user to type a line, and writing to it prints.
 
 #include "file.h"
+#include "hal.h"
 #include "input.h"
 #include "kerrno.h"
 #include "kstring.h"
 #include "screen.h"
+#include "thread.h"
 #include "tty.h"
 
 // /dev/null is empty, and forgets whatever is written to it.
@@ -19,6 +21,25 @@ static int null_write(struct file *file, const void *buffer, size_t size)
 {
     (void)file, (void)buffer;
     return size;
+}
+
+// /dev/random never ends. If the hardware has nothing ready, this waits.
+static int random_read(struct file *file, void *buffer, size_t size)
+{
+    (void)file;
+    size_t done = 0;
+    while (done < size) {
+        uint32_t number;
+        if (!random_get(&number)) {
+            if (thread_sleep_until(timer_us() + 1000) < 0)
+                return done ? (int)done : -ERESTART;
+            continue;
+        }
+        size_t count = size - done < sizeof number ? size - done : sizeof number;
+        memcpy((uint8_t *)buffer + done, &number, count);
+        done += count;
+    }
+    return done;
 }
 
 static int device_info(struct file *file, struct file_info *info)
@@ -42,6 +63,14 @@ static const struct device {
     {
         .name = "null",
         .operations = { .read = null_read, .write = null_write, .info = device_info },
+    },
+    {
+        .name = "random",
+        .operations = { .read = random_read, .write = null_write, .info = device_info },
+    },
+    { // In Linux, this is for programs that don't want to wait. Many only know this one.
+        .name = "urandom",
+        .operations = { .read = random_read, .write = null_write, .info = device_info },
     },
     {
         .name = "input",

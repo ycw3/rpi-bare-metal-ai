@@ -1,6 +1,7 @@
 #include "thread.h"
 
 #include "arch/cpu.h"
+#include "arch/floats.h"
 #include "arch/mmu.h"
 #include "hal.h"
 #include "kerrno.h"
@@ -49,6 +50,7 @@ struct thread *thread_new(struct process *process, const struct trap_frame *fram
             continue;
         *thread = (struct thread){ .id = ++last_id, .process = process };
         prepare_kernel_stack(thread, frame);
+        floats_save(&thread->floats); // it starts with a copy of this thread's
         thread->state = THREAD_READY;
         return thread;
     }
@@ -87,6 +89,15 @@ struct thread *thread_find(int id)
 
 // Switching
 
+void thread_count_time(void)
+{
+    static uint64_t last_call;
+    uint64_t now = timer_us();
+    current_thread->cpu_time += now - last_call;
+    current->cpu_time += now - last_call;
+    last_call = now;
+}
+
 // Picks the next thread that can run, going round the table so that each one gets
 // its turn, and switches to it. Interrupts must be blocked.
 static void switch_to_next(void)
@@ -109,6 +120,7 @@ static void switch_to_next(void)
     if (slot != 0 && *(uint32_t *)kernel_stacks[slot] != STACK_GUARD)
         panic("%s[%d] ran out of kernel stack", next->process->name, next->id);
 
+    thread_count_time();
     struct thread *previous = current_thread;
     current_thread = next;
     if (current != next->process) {
@@ -116,6 +128,8 @@ static void switch_to_next(void)
         mmu_use(current->page_table);
     }
     cpu_set_thread_pointer(next->pointer);
+    floats_save(&previous->floats);
+    floats_load(&next->floats);
     cpu_switch_stack(&previous->kernel_sp, next->kernel_sp);
     // By the time we get here, some other thread has switched back to this one.
 }

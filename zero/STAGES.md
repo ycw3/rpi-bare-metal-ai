@@ -477,6 +477,131 @@ same things.
 card, and the Program Manager uses that one, without building the kernel again. Then close the
 Program Manager: the text screen is still there, with everything as it was.
 
+## Stage 21: a C compiler
+
+**What it adds.** `tcc` compiles C programs on the Pi itself. It can even compile itself. For
+that, the kernel turns on the floating-point unit, the part of the CPU that calculates with
+fractions.
+
+**Read it in this order**
+
+1. `user/card/primes.c`: something to compile.
+2. "TinyCC" in the `Makefile`, and what follows it: a compiler is a program like any other, but
+   it needs a lot of files.
+3. `third_party/tcc/README.md`: the few changes that TinyCC needed, and why.
+4. `arch/floats.h`, then `arch/floats.S`: turning on the unit, and the registers that it adds.
+5. `switch_to_next()` in `kernel/thread.c`: every thread has its own numbers in them.
+6. `call_handler()` and `sys_sigreturn()` in `kernel/signals.c`: so does a function that is
+   called for a signal.
+7. `sys_cacheflush()` in `kernel/memory_calls.c`: for programs that write instructions.
+8. `user/floattest.c`: what goes wrong if any of that is missing.
+
+**The idea to take away.** The kernel doesn't know what a compiler is. All that `tcc` does is
+read some files and write another one, which happens to be a program. That was already possible
+before this stage, except for fractions: TinyCC always uses the floating-point unit for them,
+and as long as that was off, its instructions didn't exist.
+
+**Try it.** Compile TinyCC with itself, as `test_compiler()` in `tests/boot_test.py` does. The
+compiler that comes out is not the same as the one that GCC has made, but if you use it to
+compile TinyCC once more, it makes an exact copy of itself. Why?
+
+**On the real Pi.** This CPU leaves some rare calculations to the kernel, unless it is told to
+use simpler rules, which is what `initial_floats` in `arch/floats.S` does. QEMU does them all
+by itself, so it can't show whether that works.
+
+## Stage 22: Lua, and stacks that grow
+
+**What it adds.** `lua` runs programs in another language, Lua. It is written in C, and you can
+compile it on the Pi with the compiler from the last stage. For that to work well, a program's
+stack can now grow to 8 MB, and there are clocks for how long a program has kept the CPU busy.
+
+**Read it in this order**
+
+1. `user/card/queens.lua`: a program in Lua.
+2. `process_grow_stack()` in `kernel/process.c`: all that it takes to make a stack larger.
+3. `trap_handler()` in `kernel/trap.c`: who calls that, and when.
+4. `user_can_access()` in `kernel/user_memory.c`: the kernel uses the program's stack too, and
+   nobody would help it if something were missing there.
+5. `thread_count_time()` in `kernel/thread.c`: how to measure time without measuring all the time.
+6. `test_stack()` and `test_cpu_time()` in `user/posixtest.c`, and `tests/test.lua`.
+
+**The idea to take away.** Until now, a program that used an address with nothing behind it had
+made a mistake. Now it can also be a request. The kernel adds the page, and the CPU tries the
+same instruction again, so the program never notices. Larger systems do nearly everything this
+way: they only load the parts of a program that it really uses, for example.
+
+Before, every program got 64 KB of stack right away, and most used only a little of it. Now it
+starts with 4 KB, so programs can use much more and still need less memory.
+
+**Try it.** In `lua`, type `function f() return f() + 1 end`, and then `f()`. Lua reports an error.
+Do the same in C, with `tcc`. Which of the two notices, and how?
+
+**On the real Pi.** This only works if the CPU can repeat an instruction that failed halfway, for
+example one that stores ten registers. For that, the register with the address must still be
+as it was before. On some older ARM CPUs it isn't, but on this one it is.
+
+## Stage 23: Python, and a faster SD card
+
+**What it adds.** `micropython` runs programs in Python. Like Lua, it is on the card twice, and
+`tcc` can compile it on the Pi. The kernel now remembers what it has read from the SD card. There
+are random numbers in `/dev/random`, and programs can use `select()`.
+
+**Read it in this order**
+
+1. `user/card/words.py`: a program in Python.
+2. `kernel/card_cache.c`: the whole cache. Start with `card_cache_read()`.
+3. `tests/cache_test.c`: how to test something that should never make a difference.
+4. `board/random.c`, then `random_read()` in `kernel/devices.c`: numbers from electrical noise.
+5. `select()` in `kernel/poll.c`: an old interface that only translates to a newer one.
+6. `third_party/micropython/variant/mpconfigvariant.h`: what our system doesn't have, seen from
+   a program that runs on many.
+
+**The idea to take away.** Compiling MicroPython on the Pi took three minutes in QEMU, and more
+than nine tenths of that was waiting for the card. With the cache, it takes eight seconds. The
+compiler has not changed at all. When something is slow, first find out what it is waiting for.
+
+A cache is easy as long as nothing changes. The difficult part is to never return something old.
+Look at everything that `card_cache_write()` does when the card reports an error.
+
+**Try it.** In `card_cache_read()`, always call `sdcard_read()`, and compile Lua again. Then
+change `PLACES` to 16. How small can the cache be, and still help?
+
+**On the real Pi.** Our driver only reads 1 to 2 MB per second there, so the cache should help at
+least as much as in QEMU. The random number generator throws away its first numbers, so the
+first program that wants some may have to wait for a moment.
+
+## Stage 24: an editor
+
+**What it adds.** `vi` edits files in the terminal, with colors for C, Lua and Python. For that,
+programs can ask for single keys instead of lines, and the text screen understands the commands
+that move the cursor, clear parts of the screen and change colors. The Terminal in a window does,
+too.
+
+**Read it in this order**
+
+1. `include/escape.h`: how programs and terminals talk to each other.
+2. `escape_parse()` in `kernel/escape.c`: finding the commands in the middle of the text.
+3. `run_command()` in `kernel/screen.c`, and `run_command()` in `user/terminal.c`: two screens that
+   do the same, one in the kernel and one in a program.
+4. `read_keys()` in `kernel/tty.c`, and `edit()` in the same file: with and without the kernel's
+   help.
+5. `restore_terminal()` in `user/sh.c`: cleaning up after programs that crash.
+6. `third_party/busybox/support.c`: what a program from somewhere else needs to feel at home.
+7. `third_party/busybox/highlight.c`: colors for programs, without understanding them.
+
+**The idea to take away.** Everything goes through the same line of characters: text, colors, and
+where the cursor goes. In the other direction, so do all keys. That is why `vi` works on the HDMI
+screen, in a window, and on another computer that is connected with a cable, and doesn't know which
+of these it is. The first terminals that worked like this were machines, with a keyboard and a
+screen of their own. They are rare today, but most computers still have programs that behave like
+one.
+
+It also has a price. When you press Escape, `vi` has to wait for a moment, because the arrow keys
+start with the same character.
+
+**Try it.** Type `micropython`, and then `print("\x1b[31mred\x1b[0m")`. Then change the colors in
+`third_party/busybox/highlight.c`, or add another language.
+
 ## What is still missing
 
 The windows have no sound, no way to change colors or fonts, and you can't drag files from one
@@ -488,12 +613,10 @@ For the rest of the system, this is a useful part of POSIX, not all of it. The l
 |---|---|
 | Stopping and continuing processes | Ctrl-Z, `fg` and `bg` |
 | Users and permissions | Everyone may do everything |
-| `select`, and sockets to other computers | Programs that use them build, but these calls fail |
+| Sockets to other computers | Programs that use them build, but these calls fail |
 | File times and inode numbers | `stat` reports 0 for them |
-| Terminal settings (`termios`) | No full-screen programs, such as editors |
 | A clock | Time starts at 0 when the Pi is turned on |
 | Hard and symbolic links | FAT doesn't have them either |
-| Floating-point hardware | Fractions work, but slowly |
 
 And one thing that isn't about POSIX: copying memory only when it's written to after a
 `fork`.

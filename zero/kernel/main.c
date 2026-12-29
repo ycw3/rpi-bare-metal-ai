@@ -1,4 +1,5 @@
 #include "arch/cpu.h"
+#include "arch/floats.h"
 #include "arch/mmu.h"
 #include "arch/trap.h"
 #include "file.h"
@@ -37,6 +38,7 @@ void kernel_main(void)
     trap_init(); // first, so that a crash anywhere below gets reported
     serial_init();
     led_init();
+    random_init();
 
     bool have_screen = screen_init();
 
@@ -67,6 +69,7 @@ void kernel_main(void)
         kprintf("  sd card mounted at /sd\n");
 
     usb_init();
+    floats_init();
 
     kprintf("  uptime  %llu us\n", (unsigned long long)timer_us());
 

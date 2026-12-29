@@ -264,7 +264,9 @@ def test_many_programs(desktop):
     desktop.type("ps\r")
     server = desktop.wait_for(re.compile(r" (\d+) +\d+ +\d+ +\d+ \w+ +win\r\n"))[1].decode()
     desktop.wait_for(PROMPT)
-    desktop.run_command(f"kill {server}", "")
+    # The shell may notice that it has ended before the next prompt, or after it.
+    desktop.type(f"kill {server}\r")
+    desktop.wait_for(re.compile(rf"kill {server}\r\n(.*finished\r\n)?/\$ "))
     desktop.wait_for_pixel(300, 460, BLACK)
     time.sleep(0.5)
     desktop.type("ps\r")
@@ -375,6 +377,25 @@ def test_terminal(desktop):
     desktop.press("cat\r")
     desktop.wait_for_text("typed", count=0, **light)
     desktop.passed("scrolling")
+
+    # An editor uses the whole window, and the text from before comes back.
+    desktop.press_keys("ctrl", "d")
+    desktop.press("echo before\r")
+    desktop.press("vi /tmp/a.py\r")
+    desktop.wait_for_text("before", count=0, **light)
+    desktop.press("ifor i in range(3):\r    pass\x1b")
+    desktop.wait_for_text("i ", **light)
+    desktop.wait_for_text("for", color="C0A040", font="fixed")
+    desktop.press("↑⇲a # here\x1b")
+    desktop.wait_for_text("# here", color="40B0B0", font="fixed")
+    desktop.press(":wq\r")
+    desktop.wait_for_text("before", count=2, **light)
+    desktop.press("cat /tmp/a.py\r")
+    desktop.wait_for_text("for i in range(3): # here", **light)
+    desktop.press("resize\r")
+    desktop.wait_for_text("25 rows, 76 columns", **light)
+    desktop.passed("an editor")
+    desktop.press("cat\r")
 
     # Copy a word from Notepad into cat, which repeats it.
     desktop.run_command("echo copied > /tmp/c", "")
@@ -563,7 +584,7 @@ def main():
             card = os.path.join(directory, "card.img")
             subprocess.check_call([
                 os.path.join(build, "make_card"), "create", card,
-                "readme.txt=user/card/readme.txt",
+                "readme.txt=user/card/readme.txt", f"bin/vi={build}/card/bin/vi",
             ])  # fmt: skip
             with Desktop(name, command, width, height, card, USB) as desktop:
                 test(desktop)

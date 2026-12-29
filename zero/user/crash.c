@@ -6,12 +6,14 @@
 //   crash code       overwrites its own code
 //   crash stack      runs instructions on its stack
 //   crash window     opens a window and then gets stuck
+//   crash terminal   changes everything about the terminal first, as an editor does
 //   crash kernel N   makes the kernel itself crash, for testing. N is 1, 2 or 3.
 
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <termios.h>
 
 #include "gui/window.h"
 #include "user.h"
@@ -30,6 +32,16 @@ static void open_stuck_window(void)
         gui_every(100, get_stuck, NULL); // when it has been shown
         gui_run();
     }
+}
+
+static void change_terminal(void)
+{
+    struct termios settings;
+    tcgetattr(0, &settings);
+    settings.c_lflag &= ~(ICANON | ECHO | ISIG);
+    tcsetattr(0, TCSANOW, &settings);
+    printf("\033[?1049h\033[?25l\033[31;44m\033[2JThis is another screen.");
+    fflush(stdout);
 }
 
 int main(int argc, char **argv)
@@ -52,6 +64,8 @@ int main(int argc, char **argv)
         address = (uintptr_t)&instruction;
         ((void (*)(void))address)();
     } else {
+        if (strcmp(how, "terminal") == 0)
+            change_terminal();
         (void)*(volatile int *)address;
     }
     printf("That worked, which it shouldn't have.\n");

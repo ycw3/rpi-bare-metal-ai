@@ -49,6 +49,10 @@ int sys_readlink(uintptr_t path);
 
 // poll.c
 int sys_poll(uintptr_t requests, unsigned count, int milliseconds);
+int sys_select(int count, uintptr_t readable, uintptr_t writable, uintptr_t unusual,
+               uintptr_t time);
+int sys_pselect6(int count, uintptr_t readable, uintptr_t writable, uintptr_t unusual,
+                 uintptr_t time, uintptr_t set);
 
 // socket.c
 int sys_socket(int domain, int type);
@@ -65,6 +69,7 @@ int sys_mmap2(uintptr_t address, size_t size, unsigned protection, int flags, in
               uint32_t first_page);
 int sys_munmap(uintptr_t address, size_t size);
 int sys_mprotect(uintptr_t address, size_t size, unsigned protection);
+int sys_cacheflush(uintptr_t start, uintptr_t end, int flags);
 
 // signals.c
 void sys_sigreturn(struct trap_frame *frame);

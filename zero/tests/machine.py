@@ -22,6 +22,7 @@ PLAIN_KEYS = {
     "=": "equal", "[": "bracket_left", "]": "bracket_right", "\\": "backslash",
     ";": "semicolon", "'": "apostrophe", "`": "grave_accent", ",": "comma", ".": "dot",
     "/": "slash", "\N{UPWARDS WHITE ARROW FROM BAR}": "caps_lock", "\x1b": "esc",
+    "↑": "up", "↓": "down", "←": "left", "→": "right", "⌦": "delete", "⇱": "home", "⇲": "end",
 }  # fmt: skip
 SHIFTED_KEYS = {
     "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8",
@@ -138,14 +139,14 @@ class Machine:
     def release_mouse(self, button):
         self.send_mouse({"type": "btn", "data": {"down": False, "button": button}})
 
-    def wait_for(self, expected):
+    def wait_for(self, expected, timeout=TIMEOUT_SECONDS):
         """Read serial output until `expected`, a string or a compiled regular
         expression, appears after the end of what the last call found. Returns the
         regular expression's match."""
         if isinstance(expected, str):
             expected = re.compile(re.escape(expected))
         pattern = re.compile(expected.pattern.encode())
-        deadline = time.monotonic() + TIMEOUT_SECONDS
+        deadline = time.monotonic() + timeout
         stdout = self.process.stdout
         while not (match := pattern.search(self.output, self.position)):
             remaining = deadline - time.monotonic()
@@ -199,16 +200,23 @@ class Machine:
                 top = (row * 16 + y) * scale * stride
                 # Every pixel of an enlarged font pixel should be the same, so
                 # comparing the first and last ones catches scaling mistakes.
-                first = data[top : top + stride : 3 * scale]
                 bottom = top + (scale - 1) * stride
-                last = data[bottom + 3 * (scale - 1) : bottom + stride : 3 * scale]
-                if first != last:
-                    return ["(the pixels of an enlarged letter are uneven)"]
+                first, last = [0] * (self.width // scale), None
+                for color in range(3):  # text can be in any color
+                    part = data[top + color : top + stride : 3 * scale]
+                    last = data[bottom + 3 * (scale - 1) + color : bottom + stride : 3 * scale]
+                    if part != last:
+                        return ["(the pixels of an enlarged letter are uneven)"]
+                    first = list(map(max, first, part))
                 for column in range(self.columns):
                     bits = first[column * 8 : column * 8 + 8]
                     value = sum((bit > 127) << (7 - i) for i, bit in enumerate(bits))
                     glyph_rows[column].append(value)
-            text = "".join(font.get(tuple(glyph), "\ufffd") for glyph in glyph_rows)
+            text = "".join(
+                # The other way round if the cursor is there.
+                font.get(tuple(glyph)) or font.get(tuple(255 - row for row in glyph), "\ufffd")
+                for glyph in glyph_rows
+            )
             lines.append(text.rstrip())
         while lines and not lines[-1]:
             lines.pop()

@@ -45,6 +45,7 @@
 #define SYS_MPROTECT        125 // (address, size, protection)
 #define SYS_GETPGID         132 // (pid) -> group
 #define SYS_LLSEEK          140 // (fd, offset / 2^32, rest, int64_t *position, from)
+#define SYS_SELECT          142 // (count, three sets of fds, struct { s, us } *time) -> ready
 #define SYS_MSYNC           144 // (address, size, flags)
 #define SYS_READV           145 // (fd, struct buffer_part *parts, count) -> bytes read
 #define SYS_WRITEV          146 // (fd, struct buffer_part *parts, count) -> bytes written
@@ -84,6 +85,7 @@
 #define SYS_SENDTO          290 // (fd, buffer, size, flags, address, size) -> bytes written
 #define SYS_RECVFROM        292 // (fd, buffer, size, flags, address, size *) -> bytes read
 #define SYS_SHUTDOWN        293 // (fd, how)
+#define SYS_PSELECT6        335 // the same with struct time32 *, and signals to block
 #define SYS_DUP3            358 // (fd, new fd, flags) -> new fd
 #define SYS_PIPE2           359 // (int fds[2], flags)
 #define SYS_ACCEPT4         366 // the same as SYS_ACCEPT, with flags for the new fd
@@ -92,7 +94,8 @@
 #define SYS_CLOCK_NANOSLEEP_TIME64 407 // like 265, but with struct time64
 
 // On ARM, Linux has a few more of its own, far away from the others.
-#define SYS_SET_TLS 0xF0005 // (value) sets the thread pointer
+#define SYS_CACHEFLUSH 0xF0002 // (start, end, 0) makes instructions that were changed work
+#define SYS_SET_TLS    0xF0005 // (value) sets the thread pointer
 
 // These don't exist in Linux.
 #define SYS_PROCESS_INFO 1000 // (slot, struct process_info *info) -> 1, or 0 at the end

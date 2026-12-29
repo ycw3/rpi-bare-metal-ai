@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "arch/floats.h"
 #include "arch/trap.h"
 
 struct process;
@@ -28,7 +29,10 @@ struct thread {
     // Every thread has a second stack, for when the kernel is working for it. This is
     // where that stack was when the CPU switched to another thread.
     uint32_t *kernel_sp;
-    uint32_t pointer; // see sys_set_tls()
+    struct floats floats; // the same for the floating-point unit
+    uint32_t pointer;     // see sys_set_tls()
+
+    uint64_t cpu_time; // see thread_count_time()
 
     const void *waiting_for; // see thread_wait(). NULL once that has happened
     uint64_t wake_at;        // or 0 if it waits for as long as it takes
@@ -37,8 +41,8 @@ struct thread {
     uint64_t pending_signals; // have been sent to this thread, not to the whole process
     uint64_t blocked_signals; // have to wait, because the program wants them to
     uint64_t awaited_signals; // sys_rt_sigtimedwait() is waiting for these
-    uint64_t blocked_before;  // what sys_rt_sigsuspend() has replaced for now...
-    bool in_sigsuspend;       // ...if it has
+    uint64_t blocked_before;  // what signals_block_for_now() has replaced...
+    bool has_blocked_for_now; // ...if it has
 
     // An address in the program, or 0. When this thread ends, the number there becomes 0,
     // and one thread that waits for that with futex() continues.
@@ -105,6 +109,11 @@ int thread_sleep_until(uint64_t time_us);
 // The same for a number of milliseconds. This one also works while the kernel starts,
 // when there is no other thread to switch to.
 void thread_sleep_ms(uint32_t milliseconds);
+
+// Counts for how long programs keep the CPU busy, in microseconds. This adds the time since
+// the last call to cpu_time in current_thread and in current. It happens whenever the CPU
+// switches to another thread. Call it before you look at one of the two.
+void thread_count_time(void);
 
 // Called for each timer tick, from the interrupt.
 void threads_tick(void);

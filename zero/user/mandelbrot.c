@@ -1,6 +1,5 @@
-// Draws the Mandelbrot set with characters. All of its arithmetic uses fractions, which
-// the compiler does in software, since the kernel doesn't turn on the floating-point
-// unit.
+// Draws the Mandelbrot set with characters. All of its arithmetic uses fractions, which is
+// what the floating-point unit is for.
 
 #include <stdio.h>
 

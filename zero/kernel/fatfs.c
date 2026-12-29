@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 
+#include "card_cache.h"
 #include "file.h"
 #include "hal.h"
 #include "kerrno.h"
@@ -17,6 +18,7 @@
 DSTATUS disk_initialize(BYTE drive)
 {
     (void)drive;
+    card_cache_empty();
     return sdcard_init() ? 0 : STA_NOINIT;
 }
 
@@ -30,7 +32,7 @@ DRESULT disk_read(BYTE drive, BYTE *buffer, LBA_t block, UINT count)
 {
     (void)drive;
     for (UINT i = 0; i < count; i++) {
-        if (!sdcard_read(block + i, buffer + i * SDCARD_BLOCK_SIZE))
+        if (!card_cache_read(block + i, buffer + i * SDCARD_BLOCK_SIZE))
             return RES_ERROR;
     }
     return RES_OK;
@@ -40,7 +42,7 @@ DRESULT disk_write(BYTE drive, const BYTE *buffer, LBA_t block, UINT count)
 {
     (void)drive;
     for (UINT i = 0; i < count; i++) {
-        if (!sdcard_write(block + i, buffer + i * SDCARD_BLOCK_SIZE))
+        if (!card_cache_write(block + i, buffer + i * SDCARD_BLOCK_SIZE))
             return RES_ERROR;
     }
     return RES_OK;

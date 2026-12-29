@@ -38,6 +38,12 @@ bool signal_send(struct process *process, int signal);
 // Whether the current thread has to deal with a signal before it does anything else.
 bool signal_is_waiting(void);
 
+// For system calls that wait and let the program choose which signals can end that. The change
+// lasts until the program's function for a signal is called, or until the second function. Call
+// that one if no signal has arrived.
+void signals_block_for_now(uint64_t blocked);
+void signals_block_as_before(void);
+
 // Called on the way back to a program, with interrupts blocked. Makes the program call its
 // functions for the signals that have arrived, or ends the process.
 //

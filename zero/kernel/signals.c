@@ -1,6 +1,7 @@
 #include "signals.h"
 
 #include "arch/cpu.h"
+#include "arch/floats.h"
 #include "hal.h"
 #include "kerrno.h"
 #include "kstring.h"
@@ -111,6 +112,19 @@ static void set_blocked(uint64_t blocked)
     cpu_interrupts_restore(before);
 }
 
+void signals_block_for_now(uint64_t blocked)
+{
+    current_thread->blocked_before = current_thread->blocked_signals;
+    current_thread->has_blocked_for_now = true;
+    set_blocked(blocked);
+}
+
+void signals_block_as_before(void)
+{
+    current_thread->has_blocked_for_now = false;
+    set_blocked(current_thread->blocked_before);
+}
+
 // Calling the program's functions
 
 // What the kernel puts on the program's stack before it calls the function. The program
@@ -137,9 +151,17 @@ static void call_handler(struct trap_frame *frame, int signal, int reason, uintp
     saved.context.pc = frame->pc;
     saved.context.cpsr = frame->cpsr;
     saved.context.fault_address = address;
-    saved.context.blocked = current_thread->in_sigsuspend ? current_thread->blocked_before
-                                                          : current_thread->blocked_signals;
-    current_thread->in_sigsuspend = false;
+    saved.context.blocked = current_thread->has_blocked_for_now ? current_thread->blocked_before
+                                                                : current_thread->blocked_signals;
+    current_thread->has_blocked_for_now = false;
+
+    struct floats floats;
+    floats_save(&floats);
+    saved.context.floats.kind = SIGNAL_FLOATS_KIND;
+    saved.context.floats.size = sizeof saved.context.floats;
+    saved.context.floats.status = floats.status;
+    memcpy(saved.context.floats.registers, floats.registers, sizeof floats.registers);
+    floats_reset(); // the function doesn't expect unusual settings
 
     uintptr_t sp = (frame->user_sp - sizeof saved) & ~7u;
     if (copy_to_program(sp, &saved, sizeof saved) < 0)
@@ -206,6 +228,10 @@ void sys_sigreturn(struct trap_frame *frame)
     // Programs can put anything here, so don't let them choose the CPU's mode.
     frame->cpsr = CPSR_PROGRAM_START | (context.cpsr & CPSR_PROGRAM);
     frame->pc = context.pc & (frame->cpsr & CPSR_THUMB ? ~1u : ~3u);
+
+    struct floats floats = { .status = context.floats.status };
+    memcpy(floats.registers, context.floats.registers, sizeof floats.registers);
+    floats_load(&floats);
     set_blocked(context.blocked);
 }
 
@@ -304,9 +330,7 @@ int sys_rt_sigsuspend(uintptr_t set_address, size_t set_size)
         return -EINVAL;
     if (copy_from_program(&blocked, set_address, sizeof blocked) < 0)
         return -EFAULT;
-    current_thread->blocked_before = current_thread->blocked_signals;
-    current_thread->in_sigsuspend = true; // until the function is called
-    set_blocked(blocked);
+    signals_block_for_now(blocked);
     return sys_pause();
 }
 

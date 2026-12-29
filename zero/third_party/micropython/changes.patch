@@ -1,0 +1,12 @@
+--- a/ports/unix/main.c
++++ b/ports/unix/main.c
+@@ -493,7 +493,8 @@
+     #endif
+ 
+     // Define a reasonable stack limit to detect stack overflow.
+-    mp_uint_t stack_limit = 40000 * (sizeof(void *) / 4);
++    // 40000 is only enough for about 70 calls if TinyCC has compiled this.
++    mp_uint_t stack_limit = 1000000 * (sizeof(void *) / 4);
+     #if defined(__arm__) && !defined(__thumb2__)
+     // ARM (non-Thumb) architectures require more stack.
+     stack_limit *= 2;

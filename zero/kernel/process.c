@@ -1,6 +1,7 @@
 #include "process.h"
 
 #include "arch/cpu.h"
+#include "arch/floats.h"
 #include "arch/mmu.h"
 #include "elf.h"
 #include "hal.h"
@@ -84,15 +85,17 @@ static uint32_t arguments_push(struct arguments *arguments, const void *data, si
 static void arguments_finish(struct arguments *arguments, const struct elf_program *program,
                              struct trap_frame *frame)
 {
-    // The C library uses these to make some mistakes in programs harder to exploit. All we
-    // have to start from is the time, so they can be guessed. Don't use them for secrets.
+    // The C library uses these to make some mistakes in programs harder to exploit. The first
+    // programs may start before the hardware has any random numbers. Then all we have to start
+    // from is the time, so they can be guessed. Programs should use /dev/random for secrets.
     uint32_t random[4];
     uint32_t value = (uint32_t)timer_us() | 1;
     for (int i = 0; i < 4; i++) {
         value ^= value << 13;
         value ^= value >> 17;
         value ^= value << 5;
-        random[i] = value;
+        if (!random_get(&random[i]))
+            random[i] = value;
     }
 
     // Without the feature, the C library would call functions that Linux provides at the
@@ -103,7 +106,7 @@ static void arguments_finish(struct arguments *arguments, const struct elf_progr
         FACT_HEADER_SIZE, ELF_HEADER_SIZE,
         FACT_HEADER_COUNT, program->header_count,
         FACT_PAGE_SIZE, PAGE_SIZE,
-        FACT_FEATURES, FEATURE_THREAD_POINTER,
+        FACT_FEATURES, FEATURE_THREAD_POINTER | FEATURE_FLOATS,
         FACT_PLATFORM, arguments_push(arguments, "v6l", 4),
         FACT_RANDOM, arguments_push(arguments, random, sizeof random),
         FACT_END, 0,
@@ -122,18 +125,19 @@ static void arguments_finish(struct arguments *arguments, const struct elf_progr
 
 // Starting programs
 
-static bool map_user_stack(uint32_t *table, void *last_page)
+bool process_grow_stack(uintptr_t address)
 {
-    for (uintptr_t at = USER_END - USER_STACK_SIZE; at < ARGUMENTS_ADDRESS; at += PAGE_SIZE) {
-        void *page = page_alloc();
-        if (!page)
-            return false;
-        if (!mmu_map(table, at, page, MAP_READ | MAP_WRITE)) {
-            page_free(page);
-            return false;
-        }
+    if (address < USER_END - USER_STACK_SIZE || address >= USER_END
+        || mmu_page(current->page_table, address))
+        return false;
+    void *page = page_alloc();
+    if (!page)
+        return false;
+    if (!mmu_map(current->page_table, address, page, MAP_READ | MAP_WRITE)) {
+        page_free(page);
+        return false;
     }
-    return mmu_map(table, ARGUMENTS_ADDRESS, last_page, MAP_READ | MAP_WRITE);
+    return true;
 }
 
 // Loads a program into an empty table, and fills in the frame to start it with.
@@ -159,7 +163,8 @@ static int load_program(uint32_t *table, const char *path, struct arguments *arg
     file_close(file);
     if (!error && program.end > MAPPINGS_END)
         error = -ENOMEM;
-    if (!error && !map_user_stack(table, arguments->page))
+    // The stack starts with the page that the arguments are in.
+    if (!error && !mmu_map(table, ARGUMENTS_ADDRESS, arguments->page, MAP_READ | MAP_WRITE))
         error = -ENOMEM;
     if (error) {
         mmu_table_clear(table);
@@ -282,6 +287,7 @@ int process_fork(const struct trap_frame *frame, uint32_t stack)
     child->is_protected = false;
     child->pending_signals = 0;
     child->alarm_at = 0;
+    child->cpu_time = 0;
     for (int fd = 0; fd < MAX_FDS; fd++) {
         if (child->files[fd])
             file_share(child->files[fd]);
@@ -354,6 +360,7 @@ int process_execute(const char *path, struct arguments *arguments, struct trap_f
     current->heap_start = current->heap_end = heap;
     current_thread->id = current->pid; // in case it wasn't the first one
     current_thread->pointer = 0;
+    floats_reset();
     current_thread->clear_at_end = 0;
     signals_forget_handlers();
     for (int fd = 0; fd < MAX_FDS; fd++) {

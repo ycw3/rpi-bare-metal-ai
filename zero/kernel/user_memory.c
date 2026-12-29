@@ -12,7 +12,8 @@ bool user_can_access(uintptr_t start, size_t size, bool for_writing)
     if (start < USER_START || start >= USER_END || size > USER_END - start)
         return false;
     for (uintptr_t page = PAGE_ROUND_DOWN(start); page < start + size; page += PAGE_SIZE) {
-        if (!mmu_find(current->page_table, page, for_writing))
+        // The program may not have used this part of its stack yet.
+        if (!mmu_find(current->page_table, page, for_writing) && !process_grow_stack(page))
             return false;
     }
     return true;

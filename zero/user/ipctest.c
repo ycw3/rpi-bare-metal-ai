@@ -251,6 +251,97 @@ static void do_nothing(int signal)
     (void)signal;
 }
 
+// Returns what select() returns, and in *readable and *writable whether this file is still in
+// those sets. Before, they say whether it should be.
+static int select_one(int fd, int *readable, int *writable, int ms)
+{
+    fd_set read_set, write_set;
+    FD_ZERO(&read_set);
+    FD_ZERO(&write_set);
+    if (*readable)
+        FD_SET(fd, &read_set);
+    if (*writable)
+        FD_SET(fd, &write_set);
+    struct timeval time = { ms / 1000, ms % 1000 * 1000 };
+    int result = select(FD_SETSIZE, &read_set, &write_set, NULL, ms < 0 ? NULL : &time);
+    *readable = FD_ISSET(fd, &read_set) != 0;
+    *writable = FD_ISSET(fd, &write_set) != 0;
+    return result;
+}
+
+static volatile sig_atomic_t alarms;
+
+static void count_alarm(int signal)
+{
+    (void)signal;
+    alarms++;
+}
+
+static void test_select(void)
+{
+    int fds[2], readable = 1, writable = 1;
+    socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+    CHECK(select_one(fds[0], &readable, &writable, -1) == 1 && !readable && writable);
+    readable = 1, writable = 0;
+    int start = milliseconds();
+    CHECK(select_one(fds[0], &readable, &writable, 50) == 0 && !readable);
+    CHECK(milliseconds() - start >= 50);
+
+    // It wakes up when something arrives.
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        sleep_ms(30);
+        write(fds[1], "x", 1);
+        _exit(0);
+    }
+    readable = 1;
+    CHECK(select_one(fds[0], &readable, &writable, 5000) == 1 && readable);
+    waitpid(pid, NULL, 0);
+    readable = writable = 1;
+    CHECK(select_one(fds[0], &readable, &writable, 0) == 2 && readable && writable);
+
+    // When the other side is gone, neither reading nor writing has to wait.
+    close(fds[1]);
+    readable = 0, writable = 1;
+    CHECK(select_one(fds[0], &readable, &writable, -1) == 1 && writable);
+    close(fds[0]);
+    readable = 1;
+    CHECK_ERROR(select_one(fds[0], &readable, &writable, 0), EBADF);
+
+    // Only the first files count, and without any, it only waits.
+    fd_set set;
+    pipe(fds);
+    FD_ZERO(&set);
+    FD_SET(fds[0], &set);
+    write(fds[1], "x", 1);
+    CHECK(select(fds[0], &set, NULL, NULL, &(struct timeval){ 0, 0 }) == 0);
+    FD_SET(fds[0], &set);
+    CHECK(select(fds[0] + 1, &set, NULL, NULL, NULL) == 1 && FD_ISSET(fds[0], &set));
+    close(fds[0]);
+    close(fds[1]);
+    start = milliseconds();
+    CHECK(select(0, NULL, NULL, NULL, &(struct timeval){ 0, 30000 }) == 0);
+    CHECK(milliseconds() - start >= 30);
+    CHECK_ERROR(select(-1, NULL, NULL, NULL, NULL), EINVAL);
+
+    // With pselect(), a signal can only arrive while it waits.
+    struct sigaction action = { .sa_handler = count_alarm };
+    sigaction(SIGALRM, &action, NULL);
+    sigset_t alarm_only, nothing, now;
+    sigemptyset(&nothing);
+    sigemptyset(&alarm_only);
+    sigaddset(&alarm_only, SIGALRM);
+    sigprocmask(SIG_BLOCK, &alarm_only, NULL);
+    raise(SIGALRM);
+    CHECK(alarms == 0);
+    CHECK_ERROR(pselect(0, NULL, NULL, NULL, NULL, &nothing), EINTR);
+    CHECK(alarms == 1 && sigprocmask(SIG_BLOCK, NULL, &now) == 0 && sigismember(&now, SIGALRM));
+    CHECK(pselect(0, NULL, NULL, NULL, &(struct timespec){ 0, 1000 }, &nothing) == 0);
+    CHECK(sigprocmask(SIG_BLOCK, NULL, &now) == 0 && sigismember(&now, SIGALRM));
+    sigprocmask(SIG_UNBLOCK, &alarm_only, NULL);
+}
+
 static void test_poll(void)
 {
     int first[2], second[2];
@@ -340,6 +431,75 @@ static int child_in_terminal(void)
         pause();
 }
 
+// What editors do: they want single keys, and show them themselves.
+static void test_single_keys(void)
+{
+    int user, program;
+    char text[64] = "";
+    struct termios lines, keys;
+    CHECK(openpty(&user, &program, NULL, NULL, NULL) == 0);
+    CHECK(tcgetattr(program, &lines) == 0 && (lines.c_lflag & (ICANON | ECHO | ISIG)) != 0);
+    CHECK(lines.c_cc[VMIN] == 1 && lines.c_cc[VEOF] == 4 && cfgetospeed(&lines) == B115200);
+
+    // Keys without a character do nothing in a line, except for Delete.
+    static const char line[] = "a\033[A\033[1;5Cbx\033[3~\033c\r";
+    write(user, line, strlen(line));
+    CHECK(read(program, text, sizeof text) == 4 && memcmp(text, "abc\n", 4) == 0);
+    text[0] = '\0';
+    read_all(user, text, sizeof text, "\n");
+    CHECK(strncmp(text, "abx\b \bc\n", 8) == 0);
+
+    keys = lines;
+    cfmakeraw(&keys);
+    CHECK(tcsetattr(program, TCSANOW, &keys) == 0);
+    write(user, "\033[A\x03\r", 5);
+    CHECK(read(program, text, sizeof text) == 5 && memcmp(text, "\033[A\x03\r", 5) == 0);
+    struct pollfd shown = { .fd = user, .events = POLLIN };
+    CHECK(poll(&shown, 1, 0) == 0); // nothing shows up
+    struct pollfd typed = { .fd = program, .events = POLLIN };
+    CHECK(poll(&typed, 1, 0) == 0 && write(user, "x", 1) == 1 && poll(&typed, 1, 0) == 1);
+    CHECK(read(program, text, 1) == 1 && text[0] == 'x');
+
+    // Waiting for several, or not at all, or for some time.
+    keys.c_cc[VMIN] = 3;
+    tcsetattr(program, TCSANOW, &keys);
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        for (int i = 0; i < 3; i++) {
+            sleep_ms(20);
+            write(user, "abc" + i, 1);
+        }
+        _exit(0);
+    }
+    CHECK(read(program, text, sizeof text) == 3 && memcmp(text, "abc", 3) == 0);
+    waitpid(pid, NULL, 0);
+    keys.c_cc[VMIN] = 0;
+    tcsetattr(program, TCSANOW, &keys);
+    CHECK(read(program, text, sizeof text) == 0);
+    keys.c_cc[VTIME] = 1;
+    tcsetattr(program, TCSANOW, &keys);
+    int start = milliseconds();
+    CHECK(read(program, text, sizeof text) == 0 && milliseconds() - start >= 100);
+
+    // Back to lines. What was typed before can be kept, or not.
+    write(user, "old", 3);
+    CHECK(tcsetattr(program, TCSAFLUSH, &lines) == 0);
+    write(user, "new\r", 4);
+    CHECK(read(program, text, sizeof text) == 4 && memcmp(text, "new\n", 4) == 0);
+
+    // Without ECHO, as for passwords, the user still edits a line.
+    read(user, text, sizeof text);
+    keys = lines;
+    keys.c_lflag &= ~ECHO;
+    tcsetattr(program, TCSANOW, &keys);
+    write(user, "secx\x7fret\r", 9);
+    CHECK(read(program, text, sizeof text) == 7 && memcmp(text, "secret\n", 7) == 0);
+    CHECK(poll(&shown, 1, 0) == 0);
+    close(program);
+    close(user);
+}
+
 static void test_terminal(void)
 {
     int fd, status;
@@ -385,6 +545,8 @@ int main(void)
     test_shared_lock();
     test_sockets();
     test_poll();
+    test_select();
     test_terminal();
+    test_single_keys();
     return report_checks();
 }
