@@ -15,6 +15,8 @@ USB keyboard and mouse, and the serial port.
     threads, stages 10 to 13
   - [Part 4](https://ycw3.github.io/rpi-bare-metal-ai/zero/windows/): the mouse and the
     windows, stages 14 to 20
+  - [Part 5](https://ycw3.github.io/rpi-bare-metal-ai/zero/programming/): an editor, a C compiler,
+    Lua and Python, stages 21 to 24
 
 ## Set up
 
@@ -214,7 +216,7 @@ terminal for its size. This also helps in `make run`, whose screen has 160 colum
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
 | `third_party/` | FatFs, for the SD card's filesystem, musl, the C library for programs, and TinyCC, Lua, MicroPython and `vi`, which run on the Pi |
-| `docs/` | The code walkthrough: its four pages, what they share, and the script that builds them |
+| `docs/` | The code walkthrough: its five pages, what they share, and the script that builds them |
 | `tests/` | The tests: `boot_test.py` and `gui_test.py` run the system in QEMU, the others run on your computer |
 
 The drivers follow the

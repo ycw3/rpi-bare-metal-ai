@@ -418,11 +418,16 @@ function drawPanel(s){
 //   J             the journeys, each with a list of steps
 //   drawPanel(s)  fills the panel that shows the state of the machine after step s
 
-const KW=/^(static|_Noreturn|hidden|weak|register|pid_t|ssize_t|uintptr_t|int32_t|int64_t|uint16_t|void|const|char|int|unsigned|long|short|bool|if|else|while|for|do|return|switch|case|default|break|continue|struct|enum|extern|volatile|inline|true|false|sizeof|uint8_t|uint32_t|uint64_t|size_t|va_list|KEEP|ALIGN|ENTRY|SECTIONS|PHDRS|cpsid|svc|swi|tst|mov|mcr|mrc|orr|ldr|cmp|strlo|blo|bl|b)$/;
+const KEYWORDS=/^(static|_Noreturn|hidden|weak|register|pid_t|ssize_t|uintptr_t|int32_t|int64_t|uint16_t|void|const|char|int|unsigned|long|short|bool|if|else|while|for|do|return|switch|case|default|break|continue|struct|enum|extern|volatile|inline|true|false|sizeof|uint8_t|uint32_t|uint64_t|size_t|va_list|KEEP|ALIGN|ENTRY|SECTIONS|PHDRS|cpsid|svc|swi|tst|mov|mcr|mrc|orr|ldr|cmp|strlo|blo|bl|b)$/;
+// For scripts: how a comment starts, and the keywords.
+const SCRIPTS={
+ lua:['--',/^(and|break|do|else|elseif|end|for|function|if|in|local|not|or|repeat|return|then|until|while|true|false|nil)$/],
+ py:['#',/^(and|as|break|class|continue|def|elif|else|except|finally|for|from|if|import|in|is|lambda|not|or|pass|raise|return|try|while|with|True|False|None)$/]};
 const cache={};
 function paint(f){
  if(cache[f])return cache[f];
- const hash=f.endsWith('.txt'),re=hash?/(#.*)/g:/(\/\*[\s\S]*?\*\/|\/\/.*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(^[ \t]*#[ \t]*\w+)|(\b0x[0-9A-Fa-f]+\w*|\b\d+\w*)|([A-Za-z_]\w*)/gm;
+ const script=SCRIPTS[f.split('.').pop()],KW=script?script[1]:KEYWORDS;
+ const re=script?new RegExp(`(${script[0]}.*)|("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')|($^)|(\\b\\d+\\w*)|([A-Za-z_]\\w*)`,'g'):/(\.txt|Makefile)$/.test(f)?/(#.*)/g:/(\/\*[\s\S]*?\*\/|\/\/.*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(^[ \t]*#[ \t]*\w+)|(\b0x[0-9A-Fa-f]+\w*|\b\d+\w*)|([A-Za-z_]\w*)/gm;
  let o='',i=0;const src=D.src[f],w=(c,s)=>s.split('\n').map(x=>`<span class="${c}">${esc(x)}</span>`).join('\n');
  for(const m of src.matchAll(re)){o+=esc(src.slice(i,m.index));i=m.index+m[0].length;
   const c=m[1]?'c':m[2]?'s':m[3]?'p':m[4]?'n':KW.test(m[0])?'k':'';o+=c?w(c,m[0]):esc(m[0])}
