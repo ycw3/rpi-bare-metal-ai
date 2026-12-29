@@ -11,9 +11,10 @@
 #define TCC_ARM_VFP
 #define TCC_CPU_VERSION 6
 
-// Where it finds things. {B} is the first of these.
+// Where it finds things. {B} is the first of these. Some headers are in both directories for
+// headers. Those of the C library come first, because they fit the others there.
 #define CONFIG_TCCDIR               "/sd/lib/tcc"
-#define CONFIG_TCC_SYSINCLUDEPATHS  "{B}/include:/sd/include"
+#define CONFIG_TCC_SYSINCLUDEPATHS  "/sd/include:{B}/include"
 #define CONFIG_TCC_LIBPATHS         "/sd/lib"
 #define CONFIG_TCC_CRTPREFIX        "/sd/lib"
 

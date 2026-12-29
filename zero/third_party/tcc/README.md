@@ -17,7 +17,9 @@ The build unpacks it in `build/tcc/source/`, applies `changes.patch`, and compil
 | `arm-link.c` | Programs start at `0x40000000` | That is where the memory of programs is, see `arch/mmu.h` |
 | `arm-gen.c` | `cmp` instructions always have zeros where others have the register for the result | Anything else isn't a valid instruction. QEMU refuses to run it |
 | `libtcc.c` | `-static` is the default | There are no shared libraries |
+| `libtcc.c`, `tccgen.c` | `wchar_t` is unsigned, and there is a `__builtin_alloca` | musl's headers expect both |
 | `tcc.c` | `-run` makes a temporary file in `/tmp` and starts that | The original runs the program inside of the compiler, with a C library that nobody has prepared. That needs a shared library to work |
 
 The options `-b` and `-bt`, which look for mistakes while a program runs, are left out.
-Assembly inside of C code doesn't work, because this version has no assembler for ARM.
+Assembly inside of C code doesn't work, because this version has no assembler for ARM. Neither
+do complex numbers, `<complex.h>`, which TinyCC doesn't have at all.

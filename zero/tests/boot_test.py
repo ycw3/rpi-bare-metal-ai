@@ -312,6 +312,7 @@ COMPILER = [
      "2 3 5 7 11 13 17 19 \n40.0% of the numbers up to 20 are prime.\n"),
     ("tcc -o /tmp/primes -lm /sd/primes.c; /tmp/primes 5",
      "2 3 5 \n60.0% of the numbers up to 5 are prime.\n"),
+    ("tcc -Wall -run /sd/programs/headers.c", "alloca wide 15.00\n"),
     ("tcc -c -o /tmp/sort.o /sd/programs/sort.c; tcc -o /tmp/sort /tmp/sort.o", ""),
     ("ls /bin | /tmp/sort | head 2", "card\ncat\n"),
     # Programs that are run right away get everything that others get.
@@ -341,7 +342,8 @@ def test_compiler(new_machine, build):
     items = [*files_in(os.path.join(build, "card")),
              *files_in(os.path.join(source, "include"), "source/include/"),
              "source/config.h=third_party/tcc/config.h",
-             "programs/sort.c=user/sort.c", "programs/mandelbrot.c=user/mandelbrot.c"]
+             "programs/sort.c=user/sort.c", "programs/mandelbrot.c=user/mandelbrot.c",
+             "programs/headers.c=tests/headers.c"]
     items += [f"source/{name}={source}/{name}" for name in os.listdir(source)
               if name.endswith((".c", ".h", ".def"))]
 

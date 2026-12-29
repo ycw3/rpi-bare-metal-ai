@@ -39,6 +39,23 @@
      s->dollars_in_identifiers = 1; /*on by default like in gcc/clang*/
      s->cversion = 199901; /* default unless -std=c11 is supplied */
      s->warn_implicit_function_declaration = 1;
+@@ -842,6 +843,7 @@
+     tcc_define_symbol(s, "__ARMEL__", NULL);
+ #if defined(TCC_ARM_EABI)
+     tcc_define_symbol(s, "__ARM_EABI__", NULL);
++    tcc_define_symbol(s, "__builtin_alloca", "alloca");
+ #endif
+ #if defined(TCC_ARM_HARDFLOAT)
+     s->float_abi = ARM_HARD_FLOAT;
+@@ -918,7 +920,7 @@
+     tcc_define_symbol(s, "__WCHAR_TYPE__", "unsigned short");
+     tcc_define_symbol(s, "__WINT_TYPE__", "unsigned short");
+ #else
+-    tcc_define_symbol(s, "__WCHAR_TYPE__", "int");
++    tcc_define_symbol(s, "__WCHAR_TYPE__", "unsigned int");
+     /* wint_t is unsigned int by default, but (signed) int on BSDs
+        and unsigned short on windows.  Other OSes might have still
+        other conventions, sigh.  */
 --- a/tcc.c
 +++ b/tcc.c
 @@ -24,6 +24,11 @@
@@ -136,3 +153,14 @@
          }
      }
  
+--- a/tccgen.c
++++ b/tccgen.c
+@@ -5532,7 +5532,7 @@
+ #ifdef TCC_TARGET_PE
+         t = VT_SHORT | VT_UNSIGNED;
+ #else
+-        t = VT_INT;
++        t = VT_INT | VT_UNSIGNED;
+ #endif
+         goto str_init;
+     case TOK_STR:
