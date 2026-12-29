@@ -106,6 +106,11 @@ tcc @compile.txt
 ./lua
 ```
 
+`@compile.txt` means "the rest of the command is in this file". It has the options and the names
+of Lua's 33 source files, which would be too long for a line in the shell. `make` writes the file
+when it collects what goes on the card, so you'll find it in `build/card/lua/`, but not in this
+repository. To see it on the Pi, type `cat compile.txt`.
+
 ## Run on a real Zero W
 
 1. Run `make sdcard`. The first time, this downloads the Pi's own firmware.

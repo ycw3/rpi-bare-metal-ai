@@ -12,3 +12,7 @@ The build unpacks it in `build/lua/source/`. The only option is `LUA_USE_POSIX`,
 use what it finds on most Unix-like systems, such as `popen()`. Everything except for the
 compiler `luac` goes on the card twice: as a command, compiled by GCC, and as source code that
 you can compile on the Pi.
+
+Next to the source code on the card is `compile.txt`, which isn't part of Lua. The `Makefile`
+makes it from `LUA_FLAGS` and `LUA_FILES`. It has everything that `tcc` needs to know, so that
+the command is only `tcc @compile.txt`.
