@@ -33,7 +33,7 @@
 <body>
 <header class="band top"><div class="in">
 <h1>From a key press to a running program</h1>
-<p>Part 2 of the walkthrough. <a href="../">Part 1</a> followed a letter to the screen in the first version of the kernel. This one covers <a href="https://github.com/ycw3/rpi-bare-metal-ai">the system as it is now</a>: many programs, each with memory of its own, files, and a shell. Pick a journey and step through it with the buttons or the arrow keys.</p>
+<p>Part 2 of the walkthrough. <a href="../">Part 1</a> followed a letter to the screen in the first version of the kernel. This one covers what it had become after stage 9: a system with many programs, each with memory of its own, files, and a shell. <a href="../musl/">Part 3</a> continues from there. Pick a journey and step through it with the buttons or the arrow keys.</p>
 <div class="tabs" id="tabs"></div>
 </div></header>
 
@@ -127,7 +127,7 @@ continue</pre>
 <li><b>Trust every program</b><code>syscall.c</code> line <!--LINE kernel/syscall.c     if (start < USER_START-->: on the line below it, change <code>false</code> to <code>true</code>. Then <code>posixtest /tmp</code>, which passes bad addresses on purpose, takes the whole kernel down.</li>
 </ul></div>
 </div>
-<p style="margin-top:28px"><a href="https://github.com/ycw3/rpi-bare-metal-ai/blob/main/zero/STAGES.md">STAGES.md</a> goes through the same code in the order in which it was built.</p>
+<p style="margin-top:28px"><a href="https://github.com/ycw3/rpi-bare-metal-ai/blob/main/zero/STAGES.md">STAGES.md</a> goes through the same code in the order in which it was built. In <a href="../musl/">Part 3</a>, the kernel learns to answer like Linux, and programs get signals and threads.</p>
 </div></section>
 </main>
 

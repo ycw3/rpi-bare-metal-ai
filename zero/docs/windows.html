@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Step through how a small window system for the Raspberry Pi Zero W works, with the source and the real screen beside each step: the mouse, windows of separate programs, drawing, menus, a terminal, and a program that gets stuck.">
+<title>How windows work</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@700&display=swap">
+<style>
+/*STYLE*/
+.top{padding-bottom:20px}
+/* The screen comes first. What is behind it has a place of its own, .facts. */
+.grid{grid-template-areas:"flow code say" "flow code pi" "flow code facts";grid-template-rows:auto auto 1fr}.facts{grid-area:facts}
+.say{min-height:270px}.grid[data-big] .facts{display:none}
+.tabs{grid-template-columns:repeat(8,minmax(0,1fr))}.tabs button{border-radius:10px}
+.mode{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;font-size:13px;text-align:center}
+.mode span{padding:7px 1px;border-radius:6px;background:var(--mist);color:var(--mut)}
+.mode .on{background:var(--berry);color:#fff;font-weight:600}
+#who{margin:8px 0 10px;font-size:15px}
+.facts h4{margin:0;font-size:14px;font-weight:400;color:var(--mut)}
+.shot{position:relative;border:8px solid #2b2b2e;border-radius:8px;overflow:hidden;background:#000}
+.shot img,.shot canvas{display:block;width:100%;height:auto;aspect-ratio:4/3;border:0;border-radius:0}
+.marks{position:absolute;inset:0;pointer-events:none}
+.marks i{position:absolute;outline:2px solid #e0125a;background:#e0125a1c}
+.grid[data-big=pi] figure{width:min(100%,max(300px,calc((100vh - 330px)*1.33)))}
+.procs{list-style:none;margin:4px 0 0;padding:0;font-size:14px}
+.procs li{display:grid;grid-template-columns:minmax(0,8em) minmax(0,1fr);gap:10px;padding:5px 10px;border-top:1px solid var(--line)}
+.procs li:last-child{border-bottom:1px solid var(--line)}
+.procs b{font:600 13px/1.6 var(--mono)}.procs .run{background:var(--hl)}.procs .off{color:var(--mut)}
+.facts dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:10px 0 14px;font-size:14px;align-items:baseline}.facts dt{color:var(--mut)}.facts dd{margin:0}#extra dd{font-family:var(--mono);font-size:13px}
+.desk{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:32px;margin-top:24px;align-items:start}
+.desk canvas{cursor:none}.desk canvas:focus-visible{outline-offset:-4px}
+.desk .marks i{animation:fade .9s forwards}@keyframes fade{to{opacity:0}}
+.bits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.bits div{background:#1c1c1f;border-radius:8px;padding:8px 12px}
+.bits b{display:block;font:600 20px/1.3 var(--mono);color:#ff92b0}.bits span{font-size:14px;color:#cfcfd2}
+.paints{list-style:none;margin:10px 0 0;padding:0;font-size:14px;min-height:12em}.paints li{border-top:1px solid #3a3a40;padding:7px 0;color:#cfcfd2}.paints code{color:#ff92b0}
+.lab .verdict{font-size:17px;color:#fff;margin-top:16px;min-height:6.4em}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.go{background:#1c1c1f;color:#fff;border-radius:8px;padding:0 14px;font-size:14px}.go:disabled{background:none;color:#a5a5ad;cursor:default}
+.own{display:block;margin-top:14px;max-width:100%;height:auto}
+@media(max-width:1399px){.grid{grid-template-areas:"say say pi" "facts facts pi" "flow code code";grid-template-rows:auto auto auto}.say{min-height:190px}.procs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px}.procs li:nth-last-child(2):nth-child(odd){border-bottom:1px solid var(--line)}.tabs{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:1079px){.desk{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:639px){.procs{display:block}.grid{grid-template-areas:"say" "code" "pi" "facts" "flow"}.say{min-height:290px}.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.mode{font-size:12px}}
+@media(prefers-reduced-motion:reduce){.desk .marks i{animation:none}}
+</style>
+</head>
+<body>
+<header class="band top"><div class="in">
+<h1>From a mouse movement to a window</h1>
+<p>Part 4 of the walkthrough. The kernel from <a href="../system/">Part 2</a> and <a href="../musl/">Part 3</a> now has a mouse, shared memory and sockets, and a window system in the style of 1992 runs on it. Each window belongs to a process of its own. Every picture here is what was on the screen at that moment.</p>
+<div class="tabs" id="tabs"></div>
+</div></header>
+
+<main>
+<section class="band" id="tool"><div class="in grid" id="grid">
+<nav class="flow" aria-label="Steps"><p>Indented steps are part of the one above.</p><ol id="list"></ol></nav>
+<div class="code"><header><a id="file" href="#"></a><span id="where"></span><button class="grow" data-for="code" aria-label="Expand the code">Expand</button></header><pre id="src" tabindex="0" aria-label="Source code"></pre></div>
+<div class="say"><div class="nav"><button id="prev">Back</button><button id="next">Next</button><span id="count"></span></div>
+<div aria-live="polite"><h3 id="title"></h3><p id="text"></p></div></div>
+<div class="pi"><figure><div class="shot"><img id="shot" width="640" height="480" alt=""><div class="marks" id="marks"></div></div><figcaption><span id="legend"></span><button class="grow" data-for="pi" aria-label="Expand the screen">Expand</button></figcaption></figure></div>
+<div class="facts"><div class="mode" id="mode" aria-hidden="true"><span>Program</span><span>Server</span><span>Kernel</span><span>Interrupt</span><span>Asleep</span></div>
+<p id="who"></p>
+<dl id="extra"></dl>
+<div id="plist"><h4>Processes that matter here</h4><ul class="procs" id="procs"></ul></div></div>
+</div></section>
+
+<section class="band mist split"><div class="in">
+<h2>Everyone draws, one paints</h2>
+<p>A program never touches the screen. It draws into memory that it shares with the window server, <code>win</code>, and only tells it which part has changed. The server knows where the windows are and which one is in front, and puts the picture together. The red arrows go up: what you do with the mouse and the keyboard goes to the server first, and from there to one program.</p>
+<div class="scroll"><svg viewBox="0 0 1100 572" role="img" aria-label="Four programs draw into pixels of their own. The window server, win, copies them to the screen, and sends mouse and key events to the programs. In the kernel are messages, shared memory, the screen and input devices, and the pseudo terminal, which connects the terminal window with the shell in it. Below are the drivers for HDMI and USB.">
+<defs><marker id="ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--ink)"/></marker><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--acc)"/></marker></defs>
+<rect x="90" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="165.0" y="28" text-anchor="middle" class="m">progman</text><text x="165.0" y="46" text-anchor="middle">user/progman.c</text>
+<path d="M130 56V108" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<rect x="90" y="110" width="112" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="146.0" y="130" text-anchor="middle" class="m">its pixels</text><text x="146.0" y="148" text-anchor="middle">shared</text>
+<path d="M130 158V222" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M222 224V60" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<rect x="270" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="345.0" y="28" text-anchor="middle" class="m">notepad</text><text x="345.0" y="46" text-anchor="middle">user/notepad.c</text>
+<path d="M310 56V108" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<rect x="270" y="110" width="112" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="326.0" y="130" text-anchor="middle" class="m">its pixels</text><text x="326.0" y="148" text-anchor="middle">shared</text>
+<path d="M310 158V222" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M402 224V60" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<rect x="450" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="525.0" y="28" text-anchor="middle" class="m">doodle</text><text x="525.0" y="46" text-anchor="middle">user/doodle.c</text>
+<path d="M490 56V108" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<rect x="450" y="110" width="112" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="506.0" y="130" text-anchor="middle" class="m">its pixels</text><text x="506.0" y="148" text-anchor="middle">shared</text>
+<path d="M490 158V222" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M582 224V60" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<rect x="630" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="705.0" y="28" text-anchor="middle" class="m">terminal</text><text x="705.0" y="46" text-anchor="middle">user/terminal.c</text>
+<path d="M670 56V108" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<rect x="630" y="110" width="112" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="686.0" y="130" text-anchor="middle" class="m">its pixels</text><text x="686.0" y="148" text-anchor="middle">shared</text>
+<path d="M670 158V222" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M762 224V60" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<text x="140" y="90" text-anchor="start">draws</text>
+<text x="140" y="196" text-anchor="start">copies</text>
+<text x="772" y="140" text-anchor="start">mouse, keys</text>
+<rect x="900" y="8" width="170" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="985.0" y="28" text-anchor="middle" class="m">sh</text><text x="985.0" y="46" text-anchor="middle">user/sh.c</text>
+<rect x="90" y="224" width="690" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="435.0" y="244" text-anchor="middle" class="m">win</text><text x="435.0" y="262" text-anchor="middle">user/win/: main.c, windows.c, paint.c, input.c</text>
+<path d="M0 312H1100" stroke="var(--acc)" stroke-width="2" stroke-dasharray="7 6"/>
+<text x="0" y="302" text-anchor="start" class="m" style="fill:var(--acc)">svc</text>
+<text x="0" y="282" text-anchor="start">user/</text>
+<text x="0" y="334" text-anchor="start">kernel/</text>
+<rect x="90" y="368" width="170" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="175.0" y="388" text-anchor="middle" class="m">messages</text><text x="175.0" y="406" text-anchor="middle">socket.c, poll.c</text>
+<rect x="290" y="368" width="200" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="390.0" y="388" text-anchor="middle" class="m">shared memory</text><text x="390.0" y="406" text-anchor="middle">ramfs.c, memory_calls.c</text>
+<rect x="520" y="368" width="120" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="580.0" y="388" text-anchor="middle" class="m">/dev/screen</text><text x="580.0" y="406" text-anchor="middle">screen.c</text>
+<rect x="670" y="368" width="120" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="730.0" y="388" text-anchor="middle" class="m">/dev/input</text><text x="730.0" y="406" text-anchor="middle">input.c</text>
+<rect x="880" y="368" width="190" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="975.0" y="388" text-anchor="middle" class="m">pseudo terminal</text><text x="975.0" y="406" text-anchor="middle">pseudo_terminal.c, tty.c</text>
+<path d="M175 272V366" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M390 272V366" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M580 272V366" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<text x="592" y="350" text-anchor="start">once</text>
+<path d="M730 368V276" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<text x="742" y="350" text-anchor="start">events</text>
+<path d="M985 56V366" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<text x="995" y="196" text-anchor="start">prints</text>
+<path d="M780 22H866V346H920V366" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<text x="858" y="342" text-anchor="end">types</text>
+<path d="M0 460H1100" stroke="var(--acc)" stroke-width="2" stroke-dasharray="7 6"/>
+<text x="0" y="450" text-anchor="start" class="m" style="fill:var(--acc)">hal.h</text>
+<text x="0" y="482" text-anchor="start">board/</text>
+<rect x="490" y="516" width="170" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="575.0" y="536" text-anchor="middle" class="m">HDMI</text><text x="575.0" y="554" text-anchor="middle">framebuffer.c</text>
+<rect x="690" y="516" width="190" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="785.0" y="536" text-anchor="middle" class="m">USB</text><text x="785.0" y="554" text-anchor="middle">usb_controller.c</text>
+<path d="M580 416V514" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<text x="568" y="500" text-anchor="end">the same memory</text>
+<path d="M730 516V420" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<text x="742" y="500" text-anchor="start">mouse, keyboard</text>
+</svg></div>
+</div></section>
+
+<section class="band lab"><div class="in">
+<h2>What has to be painted?</h2>
+<p>This does the same as <code>damage()</code> and <code>paint()</code> in the window server, with pictures of real windows. Drag them by their titles. The red areas are what gets painted, and nothing else on the screen is touched.</p>
+<div class="desk">
+<div><div class="shot"><canvas id="screen" width="640" height="480" tabindex="0" role="img" aria-label="A desktop with three windows. The arrow keys move the one in front, and the buttons below bring another one to the front."></canvas><div class="marks" id="flash"></div></div>
+<div class="row" id="fronts"></div></div>
+<div><div class="bits" id="bits"></div><p class="verdict" id="verdict" aria-live="polite"></p><ul class="paints" id="paints"></ul></div>
+</div></div></section>
+
+<section class="band try"><div class="in">
+<h2>Now make it yours</h2>
+<div class="two">
+<div><h3>A window of your own</h3>
+<p>This is a complete program. Save it as <code>user/clicks.c</code>, and <code>make</code> finds it by itself:</p>
+<pre>// clicks: counts how often its button is pressed.
+
+#include &lt;stdio.h&gt;
+
+#include "gui/widget.h"
+
+static int count;
+
+static void draw(struct window *window)
+{
+    struct bitmap *to = &amp;window-&gt;canvas;
+    draw_fill(to, rect_make(0, 0, to-&gt;width, to-&gt;height), WHITE);
+    char text[40];
+    snprintf(text, sizeof text, "%d so far", count);
+    draw_text_centered(to, rect_make(0, 12, to-&gt;width, 20), &amp;font_bold, BLACK, text);
+}
+
+static void press(struct button *button)
+{
+    count++;
+    window_redraw(button-&gt;widget.window);
+}
+
+int main(void)
+{
+    struct window *window = window_open("Clicks", ANYWHERE, ANYWHERE, 200, 90,
+                                        WINDOW_NORMAL);
+    if (!window)
+        return 1;
+    window-&gt;draw = draw;
+    button_add(window, rect_make(60, 44, 80, 28), "&amp;Again", press);
+    return gui_run();
+}</pre>
+<p style="margin-top:14px">To get an icon for it, add this line to <code>user/files/progman.ini</code>, below the one for Doodle:</p>
+<pre>Clicks = program, clicks</pre>
+<img class="own" id="own" alt="A small window with the title Clicks, the text 3 so far, and a button with the label Again" width="208" height="117"></div>
+<div><h3>Break something on purpose</h3>
+<p>Line numbers are for the version on this page. Undo your changes with <code>git restore .</code></p>
+<ul>
+<li><b>Forget where the pointer was</b><code>win/input.c</code> line <!--LINE user/win/input.c static void handle_mouse(const struct input_event *event)-->: two lines below it, delete the first <code>damage(pointer_place())</code> of the function. The new place of the pointer still gets painted, but not the old one. Move the mouse and see.</li>
+<li><b>Never look behind a window</b><code>win/windows.c</code> line <!--LINE user/win/windows.c bool window_covers(const struct window *w, struct rect r)-->: replace what is in the function with <code>return true;</code>. Now the server believes that the window in front covers everything, and paints nothing else. Move a window around.</li>
+<li><b>Wait for everyone</b><code>win/main.c</code> line <!--LINE user/win/main.c     return send(window->fd, &copy, sizeof copy, MSG_DONTWAIT-->: delete <code>MSG_DONTWAIT |</code>. Run <code>crash window</code> with Run in the Program Manager's File menu, and move the mouse over that window for a while. After 42 messages, its queue is full, and the whole desktop stands still.</li>
+</ul></div>
+</div>
+<p style="margin-top:28px">Stages 14 to 20 in <a href="https://github.com/ycw3/rpi-bare-metal-ai/blob/main/zero/STAGES.md">STAGES.md</a> go through the same code in the order in which it was built.</p>
+</div></section>
+</main>
+
+<script>{
+const D=/*DATA*/;
+const PICTURES=/*PICTURES*/;
+const $=id=>document.getElementById(id),esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+
+// What is in the pictures, for people who can't see them.
+const ALT={
+text:'The text screen. After the messages of the kernel, the user has typed win.',
+empty:'An empty gray desktop with the mouse pointer.',
+desk:'The Program Manager with three groups of icons: Main, Accessories and Demos.',
+point:'The Program Manager. The pointer has moved a little to the right and down.',
+icon:'The Program Manager. The Doodle icon is selected, and the pointer is on it.',
+opened:'A window with the title Doodle has opened in front of the Program Manager. It has a row of colors and an empty page.',
+before:'The empty Doodle window with the pointer in the middle of the page.',
+line:'The Doodle window with a short black line that ends at the pointer.',
+drawing:'The Doodle window with a drawing of a house, a sun and grass. The pointer is on its title.',
+outline:'The same, with a thick outline to the lower right that shows where the window would go.',
+moved:'The Doodle window is at its new place. More of the Program Manager can be seen behind it.',
+notepad:'Notepad with the file welcome.txt: Welcome! This file was built into the kernel.',
+typed:'Notepad. There is an H in front of the text now.',
+menu:'Notepad with its Edit menu open: Undo, Cut, Copy, Paste, Delete and Select All.',
+selected:'Notepad. The menu is closed and all of the text is selected.',
+terminal:'A terminal window with a black background and the prompt of a shell.',
+p:'The terminal window. The letter p stands after the prompt.',
+ps:'The terminal window with the output of ps, a list of eight processes, among them win, progman, terminal, sh and ps.',
+stuck:'A small black window with the title Stuck in front of the Program Manager.',
+closed:'The Program Manager. The Terminal icon is selected, and the pointer is on it.',
+gone:'The Program Manager. The window called Stuck has disappeared.'};
+
+// The journeys. Each step has:
+//   t, c   a title, and the function it is in
+//   f, l   the file and lines to show; build.py finds the lines by their text. Files that
+//          start with musl/ are the C library's
+//   d      how deep it is in the list
+//   m, w   what the CPU is doing (u = program with a window, s = window server, k = kernel,
+//          i = interrupt, z = asleep), and for whom
+//   i, r   the picture of the screen, and parts of it to mark, as [x, y, width, height]
+//   n      what the marked parts are
+//   p      the processes and what they are doing
+//   e      anything else worth showing
+//   x      the explanation
+const J=[
+{id:'start-the-windows',n:'Start the windows',s:'From one word to a desktop',steps:[
+{t:'An ordinary program',c:'main()',f:'user/win/main.c',l:[["    int listener = start_listening();", "    if (!screen_open())"]],d:0,m:'s',w:'win[4]',i:'text',p:'3 sh waits for its child|4 win runs',x:'You type win and press Enter. The shell starts it like any other program, and it has no special rights. What makes it the window server is that it takes three things before anybody else does: a name where programs can find it, the input, and the screen.'},
+{t:'A name to be found at',c:'start_listening()',f:'user/win/main.c',l:[["static int start_listening(void)", "}"]],d:1,m:'s',w:'win[4]',i:'text',p:'3 sh waits for its child|4 win runs',e:{'Name':'/tmp/.windows'},x:'A pipe only works between a program and its children. A socket has a name, so any program can connect to it, and then both sides can read and write. Many programs can do that at the same time, and each gets a connection of its own.'},
+{t:'Take the keyboard and the mouse',c:'input_open()',f:'kernel/input.c',l:[["int input_open(struct file *file)", "}"]],d:1,m:'k',w:'the kernel, for win[4]',i:'text',p:'3 sh waits for its child|4 win runs',x:'From now on, everything that you press goes into this file, and not to the terminal any more. Only one program can have it open. And if win crashes, the kernel closes its files, and you can type again.'},
+{t:'Borrow the screen',c:'screen_open()',f:'kernel/screen.c',l:[["int screen_open(struct file *file)", "}"]],d:1,m:'k',w:'the kernel, for win[4]',i:'text',p:'3 sh waits for its child|4 win runs',x:'The same for the screen. As long as it is lent, the kernel still remembers every letter that is printed, but doesn\u2019t draw it. When win ends, the text screen comes back with everything that has been printed in the meantime.'},
+{t:'The screen as memory',c:'screen_open()',f:'user/win/paint.c',l:[["    int fd = open(\"/dev/screen\", O_RDWR | O_CLOEXEC);", "    screen_pixels = mmap(NULL, screen.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);"]],d:1,m:'s',w:'win[4]',i:'text',p:'3 sh waits for its child|4 win runs',e:{'Size':'640 \u00d7 480 \u00d7 4 = 1228800 bytes','At':'0x7fdc4000'},x:'This is win\u2019s own function with the same name. mmap() can also make a file part of the program\u2019s memory, and here the file is the screen. From now on, a number that win writes to one of these addresses is a pixel. There are no system calls for drawing.'},
+{t:'Pages that exist already',c:'share_pages()',f:'kernel/memory_calls.c',l:[["static int share_pages(struct file *file, uint32_t first_page, uintptr_t start, size_t size,", "}"]],d:2,m:'k',w:'the kernel, for win[4]',i:'text',p:'3 sh waits for its child|4 win runs',e:{'Pages':'300'},x:'In Part 3, mmap() gave empty pages to a program. This one enters pages that somebody else has too, in this case the graphics chip. MAP_UNCACHED makes sure that the pixels don\u2019t stay in the CPU\u2019s cache. Remember this function: windows are made with it as well.'},
+{t:'Start one program',c:'main()',f:'user/win/main.c',l:[["    pid_t pid = fork();", "    run(input, listener, pid);"]],d:0,m:'s',w:'win[4]',i:'text',p:'4 win runs|5 win ready',x:'win starts a single program, the Program Manager. That is only a program with a window, too. You could also type \u201cwin notepad\u201d, and then Notepad would be the first. When the first program ends, so does win.'},
+{t:'Paint, wait, react',c:'run()',f:'user/win/main.c',l:[["    while (waitpid(first_program, NULL, WNOHANG) == 0) {", "        if (poll(list, 2 + count, 1000) <= 0)"]],d:0,m:'s',w:'win[4]',i:'empty',p:'4 win runs|5 progman ready',x:'This is what win does for the rest of its life. First it paints what has changed. Then it waits for any of three things: input, a new program, or a message from one that is already connected.'},
+{t:'Wait for everything at once',c:'sys_poll()',f:'kernel/poll.c',l:[["    for (;;) {", "    }"]],d:1,m:'k',w:'the kernel, for win[4]',i:'empty',p:'4 win waits for one of its files|5 progman ready',x:'read() can only wait for one file. poll() looks at all of them, and if none has any news, it sleeps until something changes anywhere, and looks again. There may be a better way with a thousand files. With ten, this is fine.'},
+{t:'The first window',c:'main()',f:'user/progman.c',l:[["    struct window *window = window_open(NAME, 24, 40, 580, 350, WINDOW_NORMAL);", "    return gui_run();"]],d:0,m:'u',w:'progman[5]',i:'desk',p:'4 win waits for one of its files|5 progman waits for a message',x:'In the meantime, the Program Manager has read its list of icons, opened a window and drawn it. The third journey shows how that works. Now both of them wait, and the CPU sleeps.'}]},
+
+{id:'move-the-mouse',n:'Move the mouse',s:'From the cable to the pointer',steps:[
+{t:'Nothing to do',c:'threads_run()',f:'kernel/thread.c',l:["        cpu_wait_for_interrupt(); // back here, so nothing can run for now"],d:0,m:'z',w:'nothing: the CPU is asleep',i:'desk',p:'4 win waits for one of its files|5 progman waits for a message',x:'A picture on the screen costs no time. The graphics chip reads it from memory again and again, without the CPU. You move the mouse a little to the right and down.'},
+{t:'Ask every device',c:'usb_tick()',f:'kernel/usb.c',l:[["void usb_tick(void)", "}"]],d:1,m:'i',w:'the timer interrupt',i:'desk',p:'4 win waits for one of its files|5 progman waits for a message',x:'As in Part 2, the kernel asks a hundred times a second whether there is any news, because USB devices can\u2019t speak up by themselves. But now there can be several: a hub, a keyboard, and a mouse. Each one gets its own question.'},
+{t:'What a mouse says',c:'handle_report()',f:'kernel/usb.c',l:[["    case MOUSE:", "        break;"]],d:2,m:'i',w:'the timer interrupt',i:'desk',p:'4 win waits for one of its files|5 progman waits for a message',e:{'Report':'00 1e 14 00','Meaning':'no button, 30 right, 20 down'},x:'The answer is only a few bytes. A mouse has no idea where the pointer is, or that there is a pointer at all. It says which buttons are down, and how far it has moved since the last time.'},
+{t:'Add it up',c:'input_mouse()',f:'kernel/input.c',l:[["void input_mouse(uint8_t buttons, int x, int y, int wheel)", "}"]],d:3,m:'i',w:'the timer interrupt',i:'desk',p:'4 win waits for one of its files|5 progman waits for a message',e:{'x, y':'30, 20'},x:'If the last movement hasn\u2019t been read yet, this one is added to it, instead of making the queue longer. So when the server is busy, the pointer may jump, but it never lags behind your hand.'},
+{t:'Wake the server',c:'add()',f:'kernel/input.c',l:[["static void add(struct input_event event)", "}"]],d:4,m:'i',w:'the timer interrupt',i:'desk',p:'4 win ready|5 progman waits for a message',x:'The event goes into the queue. poll_changed() wakes everybody who waits in poll(). They look whether it was one of their files, and all but win go back to sleep.'},
+{t:'Read the news',c:'run()',f:'user/win/main.c',l:[["        if (list[0].revents) {", "        }"]],d:0,m:'s',w:'win[4]',i:'desk',p:'4 win runs|5 progman waits for a message',x:'poll() returns and says that the first file, the input, has something to read. If there are several events by now, they come all at once.'},
+{t:'From a movement to a place',c:'handle_mouse()',f:'user/win/input.c',l:[["static void handle_mouse(const struct input_event *event)", "}"]],d:1,m:'s',w:'win[4]',i:'desk',r:[[200,200,17,17],[230,220,17,17]],n:'the old and the new place',p:'4 win runs|5 progman waits for a message',e:{'Before':'200, 200','Now':'230, 220'},x:'Here the movement becomes a position, limited to the desktop. Two parts of the screen are out of date now: where the pointer was, and where it will be. Pressing and releasing buttons are dealt with here, too.'},
+{t:'Tell the program below',c:'send_mouse()',f:'user/win/input.c',l:[["static void send_mouse(const struct window *w, enum mouse_action action, int wheel)", "}"]],d:2,m:'s',w:'win[4]',i:'desk',p:'4 win runs|5 progman ready',e:{'On the screen':'230, 220','In the window':'206, 180'},x:'The pointer is above the Program Manager, so that gets a message. The position is relative to the contents of its window. Where the window is on the screen is none of its business. A mouse that only moves doesn\u2019t interest it now, but it could be over a button or a text.'},
+{t:'Make a list',c:'damage()',f:'user/win/paint.c',l:[["void damage(struct rect r)", "}"]],d:2,m:'s',w:'win[4]',i:'desk',r:[[200,200,17,17],[230,220,17,17]],n:'the list',p:'4 win runs|5 progman ready',x:'Nothing has been painted so far. This only makes a list of the places that need it. Rectangles that overlap are merged, so that no pixel is painted twice.'},
+{t:'Go through the list',c:'paint()',f:'user/win/paint.c',l:[["void paint(void)", "}"]],d:0,m:'s',w:'win[4]',i:'desk',r:[[200,200,17,17],[230,220,17,17]],n:'the list',p:'4 win runs|5 progman ready',x:'For each rectangle, everything is painted again that can be seen there, from back to front. The clip rectangle limits all drawing to it. So the code can simply draw a whole window, and only the 17 \u00d7 17 pixels that matter will change.'},
+{t:'The pointer comes last',c:'pointers[]',f:'user/win/pointers.c',l:[["    [CURSOR_ARROW] = { 0, 0, {", "    } },"]],d:1,m:'s',w:'win[4]',i:'desk',p:'4 win runs|5 progman ready',x:'The pointer isn\u2019t part of any window. It\u2019s painted after everything else, so it\u2019s always on top. Its shape is made of letters, k for black and w for white. If you want another one, change them.'},
+{t:'In one go',c:'copy_to_screen()',f:'user/win/paint.c',l:[["static void copy_to_screen(struct rect r)", "}"]],d:1,m:'s',w:'win[4]',i:'point',r:[[200,200,17,17],[230,220,17,17]],n:'copied to the screen',p:'4 win runs|5 progman ready',e:{'Copied':'2312 bytes of 1228800'},x:'All of this happened in ordinary memory. Only now does the result go to the screen, finished. Otherwise, you would see for a moment how things are painted over each other, and the screen would flicker.'}]},
+
+{id:'start-a-program',n:'Start a program',s:'From a double-click to a window',steps:[
+{t:'Once or twice?',c:'is_double_click()',f:'user/win/input.c',l:[["static bool is_double_click(uint8_t pressed)", "}"]],d:0,m:'s',w:'win[4]',i:'icon',p:'4 win runs|5 progman waits for a message',e:{'On the screen':'434, 105','In the window':'410, 65'},x:'The mouse only knows \u201cpressed\u201d. If it happens twice within 0.4 seconds and at nearly the same place, the server calls it a double-click. Then it finds out which window it was, and sends it a message.'},
+{t:'Which icon was it?',c:'press_in_contents()',f:'user/progman.c',l:[["static void press_in_contents(const struct window *window, struct group *group,", "}"]],d:0,m:'u',w:'progman[5]',i:'icon',p:'4 win waits for one of its files|5 progman runs',e:{'Item':'Doodle','Command':'doodle'},x:'To the server, the whole Program Manager is one window. The three small ones in it are only drawings, and so are the icons. The Program Manager compares the position with each of them, and finds Doodle.'},
+{t:'Make a process',c:'start()',f:'user/gui/launch.c',l:[["    pid_t pid;", "    int error = posix_spawnp(&pid, arguments[0], NULL, &attributes, arguments, environ);"]],d:1,m:'u',w:'progman[5]',i:'icon',p:'4 win waits for one of its files|5 progman runs|6 progman ready',x:'posix_spawnp() does fork() and exec in one step, as the shell does with two. The Program Manager doesn\u2019t wait for the new program to end. It only wants to know if it could be started.'},
+{t:'A program with a window',c:'main()',f:'user/doodle.c',l:[["    struct window *window = window_open(\"Doodle\", ANYWHERE, ANYWHERE, width,", "    return gui_run();"]],d:0,m:'u',w:'doodle[6]',i:'icon',p:'4 win waits for one of its files|5 progman waits for a message|6 doodle runs',x:'doodle asks for a window, says which of its functions draws it and which one gets the mouse, and then calls gui_run(). From then on, it only does something when one of its functions is called.'},
+{t:'Find the server',c:'connect_to_server()',f:'user/gui/window.c',l:[["static bool connect_to_server(void)", "}"]],d:1,m:'u',w:'doodle[6]',i:'icon',p:'4 win ready|5 progman waits for a message|6 doodle runs',e:{'Name':'/tmp/.windows'},x:'doodle and win have never heard of each other. They only agree on this name. If nobody waits there, because you have started doodle from the text screen, it says so and ends.'},
+{t:'Ask for a window',c:'window_open()',f:'user/gui/window.c',l:[["    struct message message = {", "    send_message(w, message);"]],d:1,m:'u',w:'doodle[6]',i:'icon',p:'4 win ready|5 progman waits for a message|6 doodle runs',e:{'Message':'96 bytes','Asks for':'480 \u00d7 328, anywhere'},x:'All messages have the same size and the same fields. This one says: a window with this title and this size, please, and I don\u2019t care where. The answer isn\u2019t needed. doodle just goes on.'},
+{t:'Memory for two',c:'make_canvas()',f:'user/gui/window.c',l:[["    snprintf(name, sizeof name, \"/window-%d-%d\", getpid(), count++);", "        close(fd);"]],d:1,m:'u',w:'doodle[6]',i:'icon',p:'4 win ready|5 progman waits for a message|6 doodle runs',e:{'Size':'480 \u00d7 328 \u00d7 4 = 629760 bytes','Name':'/window-6-0'},x:'The contents of this window are 615 KB. Sending them with every change would take far too long. So doodle makes a file in memory, and maps it with mmap(), exactly as win did with the screen.'},
+{t:'A file is made of pages',c:'get_page()',f:'kernel/ramfs.c',l:[["static void *get_page(struct file *file, uint32_t number)", "}"]],d:2,m:'k',w:'the kernel, for doodle[6]',i:'icon',p:'4 win ready|5 progman waits for a message|6 doodle runs',e:{'Pages':'154'},x:'share_pages() asks this function for each page. Files that live in memory consist of pages anyway, so sharing one is easy: it just goes into one more table. Each page counts its users, and is only free when the last one is gone.'},
+{t:'Draw it first',c:'draw()',f:'user/doodle.c',l:[["static void draw(struct window *window)", "}"]],d:1,m:'u',w:'doodle[6]',i:'icon',p:'4 win ready|5 progman waits for a message|6 doodle runs',x:'Now doodle draws everything, into this memory. The server hasn\u2019t seen it yet, so nobody will ever see an empty window. The background is a rectangle, the colors are rectangles, and the drawing itself is copied from a second picture that doodle keeps.'},
+{t:'The server\u2019s side',c:'window_set_buffer()',f:'user/win/windows.c',l:[["    int fd = shm_open(name, O_RDONLY, 0);", "    shm_unlink(name); // both sides have it now, so nobody needs the name any more"]],d:0,m:'s',w:'win[4]',i:'icon',p:'4 win runs|5 progman waits for a message|6 doodle waits for a message',e:{'Name':'/window-6-0','For win':'read only'},x:'A second message has told win the name of the file. It maps the same pages, but only to read them. Now that both have the memory, the name isn\u2019t needed any more. The pages stay until both are done with them.'},
+{t:'To the front',c:'set_active()',f:'user/win/windows.c',l:[["static void set_active(struct window *w)", "}"]],d:1,m:'s',w:'win[4]',i:'opened',r:[[20,17,588,377]],n:'painted',p:'4 win runs|5 progman ready|6 doodle ready',x:'The new window goes to the front and gets the keyboard. Both programs are told, because some things look different without it, such as the cursor in a text. The titles change their color, so both windows have to be painted.'}]},
+
+{id:'draw-a-line',n:'Draw a line',s:'What the program does, and what the server does',steps:[
+{t:'You press the button',c:'press()',f:'user/win/input.c',l:[["    if (part == PART_CONTENTS) {", "        send_mouse(w, is_double ? MOUSE_DOUBLE : MOUSE_DOWN, 0);"]],d:0,m:'s',w:'win[4]',i:'before',p:'4 win runs|6 doodle waits for a message',e:{'On the screen':'200, 200','In the window':'156, 147'},x:'The server knows which window is under the pointer, and that this place is inside of its frame. What it means to press there, only doodle can know. Until you let go, doodle gets everything that the mouse does, even outside of the window.'},
+{t:'Never wait for a program',c:'send_message()',f:'user/win/main.c',l:[["bool send_message(const struct window *window, const struct message *message)", "}"]],d:1,m:'s',w:'win[4]',i:'before',p:'4 win runs|6 doodle ready',e:{'Message':'96 bytes'},x:'Two flags matter here. MSG_DONTWAIT: if doodle doesn\u2019t read its messages, they get lost at some point, but win won\u2019t wait for it. MSG_NOSIGNAL: if doodle is gone, that\u2019s an error like any other, and not the end of win.'},
+{t:'Skip what is outdated',c:'read_messages()',f:'user/gui/window.c',l:[["        // Only the last of several movements or sizes in a row matters.", "            handle_message(m);"]],d:0,m:'u',w:'doodle[6]',i:'before',p:'4 win waits for one of its files|6 doodle runs',x:'This is the library that every program with windows uses. If several movements have arrived, only the last one counts. The kernel has already added up what it could, and this does the rest, so that a slow program doesn\u2019t fall further and further behind.'},
+{t:'The program\u2019s own part',c:'mouse()',f:'user/doodle.c',l:[["static void mouse(struct window *window, const struct mouse_event *event)", "}"]],d:1,m:'u',w:'doodle[6]',i:'before',p:'4 win waits for one of its files|6 doodle runs',e:{'From':'156, 119','To':'196, 149'},x:'You move the mouse with the button down, and doodle gets the new position. y is smaller by 28 than in the message, because the colors are above the page. It draws, and says which part of the window it has changed.'},
+{t:'Connect the dots',c:'draw_line()',f:'user/doodle.c',l:[["static void draw_line(int x, int y, uint32_t color, int size)", "}"]],d:2,m:'u',w:'doodle[6]',i:'before',p:'4 win waits for one of its files|6 doodle runs',e:{'Steps':'40'},x:'A mouse doesn\u2019t report every pixel on its way. If you move it quickly, there are gaps. So this draws a small square at every step from the last position to this one, and together they look like a line.'},
+{t:'All there is to drawing',c:'draw_fill()',f:'user/gui/draw.c',l:[["void draw_fill(struct bitmap *to, struct rect r, uint32_t color)", "}"]],d:3,m:'u',w:'doodle[6]',i:'before',p:'4 win waits for one of its files|6 doodle runs',x:'A picture is a long row of numbers, one for each pixel: 0xFF0000 is red. To draw means to change some of them. visible() first cuts off what is outside of the picture or of the clip rectangle, so nothing can ever be written to a wrong place.'},
+{t:'Update the window',c:'draw_dirty_windows()',f:'user/gui/window.c',l:[["static void draw_dirty_windows(void)", "}"]],d:1,m:'u',w:'doodle[6]',i:'before',p:'4 win ready|6 doodle runs',e:{'Changed':'153, 144, 47 \u00d7 37'},x:'Before it waits again, the library calls draw() for each window that has changed. draw() draws everything, but the clip rectangle lets only the changed part through. Then a message tells the server which part that was. No pixels are sent.'},
+{t:'From the window to the screen',c:'handle_message()',f:'user/win/main.c',l:[["    case MESSAGE_CHANGED:", "        break;"]],d:0,m:'s',w:'win[4]',i:'before',r:[[197,197,47,37]],n:'needs painting',p:'4 win runs|6 doodle waits for a message',e:{'On the screen':'197, 197, 47 \u00d7 37'},x:'win adds the position of the window, and puts the result on its list. It doesn\u2019t trust the message. If the numbers were wrong, rect_intersect() would keep them inside of doodle\u2019s window.'},
+{t:'What is behind it?',c:'paint()',f:'user/win/paint.c',l:[["        // Nothing behind a window that covers all of this can be seen.", "            first--;"]],d:1,m:'s',w:'win[4]',i:'before',r:[[197,197,47,37]],n:'covered by Doodle',p:'4 win runs|6 doodle waits for a message',x:'Nothing, that anybody could see. Doodle covers this place completely, so the server doesn\u2019t have to paint the desktop and the Program Manager first. This is what makes most changes quick.'},
+{t:'Copy a few rows',c:'draw_bitmap()',f:'user/gui/draw.c',l:[["void draw_bitmap(struct bitmap *to, int x, int y, const struct bitmap *from, struct rect part)", "}"]],d:1,m:'s',w:'win[4]',i:'line',r:[[197,197,47,37]],n:'painted',p:'4 win runs|6 doodle waits for a message',e:{'Copied':'37 rows, 6956 bytes'},x:'The pixels come straight from doodle\u2019s memory, and then go to the screen with the pointer on top. Two programs have worked on this line, and all that they had to say to each other were two messages.'}]},
+
+{id:'move-a-window',n:'Move a window',s:'Without asking the program',steps:[
+{t:'What did you grab?',c:'press()',f:'user/win/input.c',l:[["    enum frame_part part = frame_find(w->outside, window_frame_flags(w), x, y, &edges);", "    activity = NOTHING;"],["    } else if (part == PART_TITLE && !w->is_maximized) {", "        activity = MOVING;"]],d:0,m:'s',w:'win[4]',i:'drawing',r:[[63,34,423,18]],n:'the title',p:'4 win runs|6 doodle waits for a message',x:'You press the button on Doodle\u2019s title. The frame with its title and buttons belongs to the server. doodle doesn\u2019t know that it has one. So the server doesn\u2019t send a message this time, but remembers that it\u2019s now moving this window.'},
+{t:'Show where it would go',c:'show_outline()',f:'user/win/input.c',l:[["static void damage_outline(void)", "    damage_outline();"]],d:0,m:'s',w:'win[4]',i:'outline',p:'4 win runs|6 doodle waits for a message',x:'While you move, there is only an outline. In 1992, computers were too slow to move whole windows. It costs less here, too: the window is only painted once, at the end.'},
+{t:'It reaches all corners',c:'damage()',f:'user/win/paint.c',l:[["        if (!rect_is_empty(rect_intersect(damaged[i], r)) || damaged_count == MAX_DAMAGED) {", "    damaged[damaged_count++] = r;"]],d:1,m:'s',w:'win[4]',i:'outline',r:[[260,42,17,17],[90,90,488,355]],n:'the old pointer, and the rest',p:'4 win runs|6 doodle waits for a message',x:'The outline is four thin rectangles, 3 pixels wide. But they overlap in the corners, and damage() merges what overlaps. The result is one large rectangle, with everything in it. That isn\u2019t clever, but it\u2019s short, and it has turned out to be fast enough.'},
+{t:'Visible on every color',c:'draw_inverted()',f:'user/gui/draw.c',l:[["void draw_inverted(struct bitmap *to, struct rect r)", "}"]],d:1,m:'s',w:'win[4]',i:'outline',p:'4 win runs|6 doodle waits for a message',x:'The outline has no color of its own. It turns each pixel into its opposite: white becomes black, and light gray becomes dark gray. Only on medium gray would it be hard to see. The cursor in the terminal does the same.'},
+{t:'Let go',c:'window_move()',f:'user/win/windows.c',l:[["void window_move(struct window *w, struct rect outside)", "    struct rect now = window_contents(w);"]],d:0,m:'s',w:'win[4]',i:'moved',r:[[40,30,538,415]],n:'the old and the new place',p:'4 win runs|6 doodle waits for a message',e:{'Before':'40, 30','Now':'90, 90'},x:'Now the window gets its new position. That\u2019s two numbers. Its old place has to be painted, because something else appears there, and the new one of course. They overlap, so again it becomes one rectangle.'},
+{t:'From back to front',c:'paint()',f:'user/win/paint.c',l:[["        if (first < 0)", "        copy_to_screen(damaged[i]);"]],d:1,m:'s',w:'win[4]',i:'moved',r:[[40,30,538,415]],n:'painted',p:'4 win runs|6 doodle waits for a message',x:'No single window covers this rectangle, so first is -1, and the server starts with the desktop. Then it paints the icons, the Program Manager, Doodle, and the pointer. Each one covers what is behind it. No other calculation is needed to know what is visible.'},
+{t:'And what does doodle do?',c:'window_move()',f:'user/win/windows.c',l:[["    if (now.width != before.width || now.height != before.height)", "        });"]],d:0,m:'s',w:'win[4]',i:'moved',p:'4 win runs|6 doodle waits for a message',x:'Nothing. It hasn\u2019t noticed. Its pixels are still where they were, and only the server knows where they appear. In the real Windows 3.1, a program had to draw again whatever became visible. Here, it only gets a message if the size has changed.'}]},
+
+{id:'write-in-notepad',n:'Write in Notepad',s:'A key, and a menu',steps:[
+{t:'A key goes down',c:'input_key()',f:'kernel/input.c',l:[["void input_key(uint8_t key, uint8_t modifiers, char character, bool is_down)", "}"]],d:0,m:'i',w:'the timer interrupt',i:'notepad',p:'4 win ready|6 notepad waits for a message',e:{'key':'0x0b','modifiers':'Shift','character':'H'},x:'You press H. In Part 2, this became a letter for the terminal. Now win has the input, so more is kept: which key it was, whether it went down or up, and what else was held. A shortcut like Alt+F4 couldn\u2019t be expressed as a letter.'},
+{t:'For the server, or for a program?',c:'handle_key()',f:'user/win/input.c',l:[["static void handle_key(const struct input_event *event)", "}"]],d:0,m:'s',w:'win[4]',i:'notepad',p:'4 win runs|6 notepad ready',x:'A few keys are for the server, such as Alt+Tab and Alt+F4. That\u2019s why they work with every program, even with one that is stuck. Everything else goes to the window that is active.'},
+{t:'Which part of the window?',c:'widgets_key()',f:'user/gui/widget.c',l:[["void widgets_key(struct window *window, const struct key_event *event)", "        return;"],["    if (focused && focused->type->key && focused->type->key(focused, event))", "        move_focus(window, event->modifiers & MODIFIER_SHIFT);"]],d:0,m:'u',w:'notepad[6]',i:'notepad',p:'4 win waits for one of its files|6 notepad runs',x:'Inside of the program, the search goes on. Buttons, lists and text fields are called widgets here. First the menu bar may take the key, then the widget that has the focus. In Notepad, that\u2019s a large text field.'},
+{t:'Make room for one letter',c:'replace()',f:'user/gui/editor.c',l:[["static void replace(struct editor *e, int start, int end, const char *text, int length)", "}"]],d:1,m:'u',w:'notepad[6]',i:'notepad',p:'4 win waits for one of its files|6 notepad runs',e:{'start, end':'0, 0','text':'H'},x:'The whole text is one array. A new letter at the start moves all the others along by one. That sounds like a lot of work, but copying is what computers are best at. Typing, deleting, pasting and undoing all use this one function.'},
+{t:'Draw all of it',c:'draw()',f:'user/gui/editor.c',l:[["static void draw(struct widget *widget, struct bitmap *to)", "}"]],d:1,m:'u',w:'notepad[6]',i:'typed',p:'4 win waits for one of its files|6 notepad runs',x:'After a change, the editor draws every line that can be seen. It doesn\u2019t try to find out what is different. The same function draws the text when the window opens, when you scroll and when the cursor blinks, so there is only one place for mistakes.'},
+{t:'Alt+E',c:'menu_bar_key()',f:'user/gui/menu_bar.c',l:[["    if (event->modifiers & MODIFIER_ALT) {", "    }"]],d:0,m:'u',w:'notepad[6]',i:'typed',p:'4 win waits for one of its files|6 notepad runs',x:'The underlined letters of the menus work together with Alt. The menu bar is part of the library, too. Notepad only provides a list of names, shortcuts and numbers.'},
+{t:'A menu is a window',c:'open()',f:'user/gui/menu_bar.c',l:[["static void open(struct window *window, int number)", "}"]],d:1,m:'u',w:'notepad[6]',i:'typed',p:'4 win ready|6 notepad runs',e:{'Asks for':'144 \u00d7 124, WINDOW_POPUP'},x:'A menu must be able to reach beyond its window, and a program can\u2019t draw there. The solution is short: the menu is a window of its own, without a frame. It\u2019s opened with the same message as any other, and its pixels are shared in the same way.'},
+{t:'Find a place for it',c:'choose_place()',f:'user/win/windows.c',l:[["    if (w->options & WINDOW_POPUP) {", "    }"]],d:0,m:'s',w:'win[4]',i:'menu',r:[[84,72,144,124]],n:'the menu\u2019s window',p:'4 win runs|6 notepad ready',x:'Only the server knows where the edge of the screen is. If the menu doesn\u2019t fit, it moves it, and tells the program where it is now. As long as such a window exists, it gets everything that the mouse does. So a click anywhere else can close it.'},
+{t:'Choose something',c:'choose()',f:'user/gui/menu_bar.c',l:[["static void choose(int item)", "}"]],d:0,m:'u',w:'notepad[6]',i:'menu',p:'4 win waits for one of its files|6 notepad runs',e:{'Item':'Select All','command':'SELECT_ALL'},x:'You press A for \u201cSelect All\u201d. The menu closes, which is one more message to the server, and then the library calls the function that Notepad has provided, with the number of the item.'},
+{t:'This part is Notepad',c:'command()',f:'user/notepad.c',l:[["    case SAVE:       save(window); break;", "    case SELECT_ALL: editor_select(editor, 0, editor->length); break;"]],d:1,m:'u',w:'notepad[6]',i:'selected',p:'4 win waits for one of its files|6 notepad runs',x:'Most of notepad.c is about what the items in the menus do. All the rest, from the frame to the scroll bars, comes from somewhere else. That\u2019s why a second program with menus is so much less work than the first.'}]},
+
+{id:'use-a-terminal',n:'Use a terminal',s:'A shell that suspects nothing',steps:[
+{t:'A terminal without a screen',c:'start_program()',f:'user/terminal.c',l:[["static bool start_program(char **program)", "}"]],d:0,m:'u',w:'terminal[6]',i:'closed',p:'4 win waits for one of its files|6 terminal runs',x:'terminal is a program with a window, and it wants to run a shell. A shell needs a terminal: something that shows what you type, handles Backspace, and stops programs with Ctrl-C. forkpty() makes one, and a process that uses it.'},
+{t:'Two sides',c:'pseudo_user_open()',f:'kernel/pseudo_terminal.c',l:[["int pseudo_user_open(struct file *file)", "}"]],d:1,m:'k',w:'the kernel, for terminal[6]',i:'closed',p:'4 win waits for one of its files|6 terminal runs',e:{'terminal\u2019s side':'/dev/ptmx','The shell\u2019s side':'/dev/pts/0'},x:'There used to be one terminal in the kernel, made of global variables. Now there can be several, each in a structure, and everything from Part 2 works with all of them. This kind has no keyboard and no screen. A program takes their place.'},
+{t:'Connect the shell',c:'login_tty()',f:'musl/src/misc/login_tty.c',l:[["int login_tty(int fd)", "}"]],d:1,m:'u',w:'terminal[7], soon sh',i:'closed',p:'4 win waits for one of its files|6 terminal ready|7 terminal runs',e:{'0, 1 and 2':'/dev/pts/0'},x:'In the new process, input, output and error output become the other side of the terminal. Then it turns into sh. This is the same trick that the shell uses for pipes: a program can\u2019t tell what it\u2019s connected to.'},
+{t:'You press p',c:'key()',f:'user/terminal.c',l:[["static void key(struct window *window, const struct key_event *event)", "}"]],d:0,m:'u',w:'terminal[6]',i:'terminal',p:'4 win waits for one of its files|6 terminal runs|7 sh waits for a key',x:'The key arrives as a message, as in Notepad. But terminal doesn\u2019t draw it. It writes one letter to its side of the terminal, and that\u2019s all.'},
+{t:'As if it had been typed',c:'user_write()',f:'kernel/pseudo_terminal.c',l:[["static int user_write(struct file *file, const void *buffer, size_t size)", "}"]],d:1,m:'k',w:'the kernel, for terminal[6]',i:'terminal',p:'4 win waits for one of its files|6 terminal runs|7 sh ready',x:'tty_key_typed() is the function that keys from the real keyboard go through. So from here on, everything is as in Part 2, including Ctrl-C, which stops a program in the window and nothing else.'},
+{t:'Show it',c:'show()',f:'kernel/tty.c',l:[["static void show(struct terminal *t, char c)", "}"]],d:2,m:'k',w:'the kernel, for terminal[6]',i:'terminal',p:'4 win waits for one of its files|6 terminal runs|7 sh ready',x:'The kernel edits the line, so it\u2019s also the kernel that shows the letters. For the console, that means to draw one on the screen. Here it goes into a pipe, and at the other end is terminal.'},
+{t:'It comes back',c:'read_output()',f:'user/terminal.c',l:[["static void read_output(void *data)", "}"]],d:0,m:'u',w:'terminal[6]',i:'p',r:[[31,73,16,16]],n:'the new letter and the cursor',p:'4 win waits for one of its files|6 terminal runs|7 sh waits for a key',x:'Only now does the p appear in the window. terminal waits for messages from the server and for output from the shell at the same time, with poll(). Whatever comes is added to its list of lines, and the window is drawn again.'},
+{t:'A whole line for the shell',c:'tty_read()',f:'kernel/tty.c',l:[["    size_t count = t->line_length - t->line_used;", "    return count;"]],d:0,m:'k',w:'the kernel, for sh[7]',i:'p',p:'4 win waits for one of its files|6 terminal ready|7 sh runs',e:{'Line':'ps\u21b5'},x:'You press s and Enter. The line is complete, and the shell gets it. It starts ps, just as it would on the text screen. No program had to be changed to work in a window.'},
+{t:'What ps prints',c:'tty_write()',f:'kernel/tty.c',l:[["    if (t->output) {", "    }"]],d:0,m:'k',w:'the kernel, for ps[8]',i:'p',p:'4 win waits for one of its files|6 terminal ready|7 sh waits for its child|8 ps runs',x:'The text goes into the same pipe as the letters before. If ps prints faster than terminal reads, the pipe gets full, and ps has to wait. Pipes have always worked like that, so nobody has to think about it here.'},
+{t:'Back in the window',c:'draw()',f:'user/terminal.c',l:[["static void draw(struct window *window)", "}"]],d:0,m:'u',w:'terminal[6]',i:'ps',p:'4 win waits for one of its files|6 terminal runs|7 sh waits for a key',x:'terminal draws the lines with the same letters as the kernel, 8 \u00d7 16 pixels each. In the list you can see everyone who has taken part: win started progman, progman started terminal, that started sh, and sh started ps.'},
+{t:'Hang up',c:'user_close()',f:'kernel/pseudo_terminal.c',l:[["static void user_close(struct file *file)", "}"]],d:0,m:'k',w:'the kernel, for terminal[6]',i:'closed',p:'4 win ready|6 terminal ended|7 sh ready',e:{'Signal':'1, SIGHUP'},x:'You close the window, and terminal ends. The shell would now wait forever for keys that never come. So everything that runs there gets a signal, SIGHUP, for \u201chang up\u201d. The name is from the time when terminals were connected by telephone.'}]},
+
+{id:'get-stuck',n:'Get stuck',s:'And what still works',steps:[
+{t:'Round and round',c:'get_stuck()',f:'user/crash.c',l:[["static void get_stuck(void *unused)", "}"]],d:0,m:'u',w:'crash[6]',i:'stuck',p:'4 win waits for one of its files|5 progman waits for a message|6 crash runs',x:'\u201ccrash window\u201d opens a window, and then runs in a circle forever. It never reads a message again. In the real Windows 3.1, this would have been the end: programs had to hand over the CPU by themselves, and one that didn\u2019t stopped all the others.'},
+{t:'Your turn is over',c:'thread_before_resuming()',f:'kernel/thread.c',l:[["void thread_before_resuming(void)", "}"]],d:0,m:'i',w:'the timer interrupt',i:'stuck',p:'4 win ready|5 progman waits for a message|6 crash ready',x:'Here, the timer interrupts it a hundred times a second, and whoever is ready gets a turn. crash uses all the time that is left, but the others don\u2019t have to ask for theirs. The pointer moves, and the Program Manager reacts.'},
+{t:'The window is still there',c:'paint_window()',f:'user/win/paint.c',l:[["    // The program may not have drawn the contents in their new size yet.", "    picture.clip = clip;"]],d:0,m:'s',w:'win[4]',i:'stuck',p:'4 win runs|5 progman waits for a message|6 crash ready',x:'You can even move the window, and other windows over it, and it always looks right. The frame belongs to the server, and the contents are in shared memory. The server doesn\u2019t have to ask the program for anything.'},
+{t:'Would you close, please?',c:'window_ask_to_close()',f:'user/win/windows.c',l:[["void window_ask_to_close(struct window *w)", "}"]],d:0,m:'s',w:'win[4]',i:'stuck',p:'4 win runs|5 progman waits for a message|6 crash ready',e:{'Message':'MESSAGE_CLOSE_REQUEST'},x:'You press Alt+F4. That\u2019s a question, because the program might want to save something first. Every program answers right away that it\u2019s alive, even if it then shows a dialog. crash doesn\u2019t answer.'},
+{t:'The second time',c:'window_ask_to_close()',f:'user/win/windows.c',l:[["    if ((w->was_asked_to_close || !was_sent) && w->pid > 1)", "        kill(w->pid, SIGKILL);"]],d:0,m:'s',w:'win[4]',i:'stuck',p:'4 win runs|5 progman waits for a message|6 crash ready',e:{'pid':'6','Signal':'9, SIGKILL'},x:'You press Alt+F4 again. There was no answer to the first question, so now the server doesn\u2019t ask any more. win knows the number of the process, because it was in the message that opened the window.'},
+{t:'On its way back',c:'signals_handle()',f:'kernel/signals.c',l:[["        if (action->handler == SIG_DFL)", "            process_end(signal);"]],d:1,m:'k',w:'the kernel, for crash[6]',i:'stuck',p:'4 win waits for one of its files|5 progman waits for a message|6 crash ended',x:'crash never calls the kernel. But after the next interrupt, it can\u2019t avoid this function, as you know from Part 3. A program can\u2019t do anything about SIGKILL. The kernel takes back its memory and closes its files.'},
+{t:'Nobody there any more',c:'run()',f:'user/win/main.c',l:[["        for (int i = count - 1; i >= 0; i--) {", "        }"]],d:0,m:'s',w:'win[4]',i:'stuck',p:'4 win runs|5 progman waits for a message',x:'One of those files was the connection to win. poll() says that something has happened there, and read() returns 0: the other side is gone. It would have been the same if the program had ended normally or had crashed. So this is the only place that cleans up.'},
+{t:'As if it had never been',c:'window_close()',f:'user/win/windows.c',l:[["void window_close(struct window *w)", "}"]],d:1,m:'s',w:'win[4]',i:'gone',r:[[40,30,208,127]],n:'painted',p:'4 win runs|5 progman ready',x:'The place of the window gets painted with what was behind it, and the next window becomes the active one. No other program has noticed anything. That\u2019s what processes are for, and why each window here has one.'}]}];
+function mark(where,list){where.innerHTML=list.map(([x,y,w,h])=>`<i style="left:${x/6.4}%;top:${y/4.8}%;width:${w/6.4}%;height:${h/4.8}%"></i>`).join('')}
+function drawPanel(s){
+ [...$('mode').children].forEach((e,i)=>e.className='uskiz'[i]==s.m?'on':'');
+ $('who').textContent='Running: '+s.w;
+ const img=$('shot');if(img.dataset.name!=s.i){img.dataset.name=s.i;img.src=PICTURES[s.i];img.alt=ALT[s.i]}
+ mark($('marks'),s.r||[]);$('legend').textContent=s.r?'In red: '+s.n:'';
+ $('procs').innerHTML=s.p.split('|').map(p=>{const[pid,name,...state]=p.split(' ');return`<li class="${state[0]=='runs'?'run':state[0]=='ready'?'':'off'}"><b>${esc(name)}[${pid}]</b><span>${esc(state.join(' '))}</span></li>`}).join('');
+ $('extra').innerHTML=Object.entries(s.e||{}).map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
+}
+$('own').src=PICTURES.clicks;
+/*TOUR*/
+// The window server's work in small. damage() and repaint() do what damage()
+// and paint() do in user/win/paint.c.
+const W=640,H=480,MAX_DAMAGED=12,TITLE=[4,18]; // where the title bar starts, and its height
+const ctx=$('screen').getContext('2d'),number=n=>n.toLocaleString('en-US');
+const START=[['Program Manager','window-progman',20,17,588,377],['Doodle','window-doodle',44,108,488,355],['Notepad','window-notepad',318,36,308,187]];
+const arrow=[...D.src['user/win/pointers.c'].split('CURSOR_ARROW')[1].matchAll(/"([ kw]{17})"/g)].slice(0,17).map(m=>m[1]);
+let stack,pointer,outline,held,damaged=[],copied,events,ready=false;
+const cut=(a,b)=>{const x=Math.max(a[0],b[0]),y=Math.max(a[1],b[1]);return[x,y,Math.max(Math.min(a[0]+a[2],b[0]+b[2])-x,0),Math.max(Math.min(a[1]+a[3],b[1]+b[3])-y,0)]};
+const unite=(a,b)=>{const x=Math.min(a[0],b[0]),y=Math.min(a[1],b[1]);return[x,y,Math.max(a[0]+a[2],b[0]+b[2])-x,Math.max(a[1]+a[3],b[1]+b[3])-y]};
+const empty=r=>!r[2]||!r[3],front=()=>stack[stack.length-1],covers=(w,r)=>{const c=cut(w.r,r);return c[2]==r[2]&&c[3]==r[3]};
+function damage(r){
+ r=cut(r,[0,0,W,H]);if(empty(r))return;
+ for(let i=0;i<damaged.length;i++)if(!empty(cut(damaged[i],r))||damaged.length==MAX_DAMAGED){
+  r=unite(damaged[i],r);const last=damaged.pop();if(i<damaged.length)damaged[i]=last;i=-1}
+ damaged.push(r);
+}
+function sides(r,f){const[x,y,w,h]=r;f([x,y,w,3]);f([x,y+h-3,w,3]);f([x,y,3,h]);f([x+w-3,y,3,h])}
+const pointerPlace=()=>[pointer[0],pointer[1],17,17];
+// The windows' pictures are of active ones. For the others, frame_draw() uses white for the
+// title and black for its text.
+function inactive(img,r){
+ const c=document.createElement('canvas');c.width=r[2];c.height=r[3];const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(img,0,0);
+ const x=TITLE[0]+19,w=r[2]-2*TITLE[0]-19-38,part=g.getImageData(x,TITLE[0],w,TITLE[1]),d=part.data;
+ for(let i=0;i<d.length;i+=4){const white=d[i]>127;d[i]=d[i+1]=d[i+2]=white?0:255}
+ g.putImageData(part,x,TITLE[0]);return c;
+}
+function repaint(why){
+ const notes=[];let pixels=0;
+ for(const r of damaged){
+  let first=stack.length-1;while(first>=0&&!covers(stack[first],r))first--;
+  const names=first<0?['the desktop']:[];
+  ctx.save();ctx.beginPath();ctx.rect(...r);ctx.clip();
+  if(first<0){ctx.fillStyle='#c0c0c0';ctx.fillRect(0,0,W,H)}
+  for(const w of stack.slice(Math.max(first,0)))if(!empty(cut(w.r,r))){ctx.drawImage(w==front()?w.on:w.off,w.r[0],w.r[1]);names.push(w.n)}
+  if(outline){ctx.globalCompositeOperation='difference';ctx.fillStyle='#fff';const[x,y,w,h]=outline;ctx.fillRect(x,y,w,3);ctx.fillRect(x,y+h-3,w,3);ctx.fillRect(x,y+3,3,h-6);ctx.fillRect(x+w-3,y+3,3,h-6);ctx.globalCompositeOperation='source-over';if(!empty(cut(outline,r)))names.push('the outline')}
+  if(!empty(cut(pointerPlace(),r)))names.push('the pointer');
+  arrow.forEach((row,y)=>[...row].forEach((c,x)=>{if(c!=' '){ctx.fillStyle=c=='k'?'#000':'#fff';ctx.fillRect(pointer[0]+x,pointer[1]+y,1,1)}}));
+  ctx.restore();
+  pixels+=r[2]*r[3];notes.push(`<li><code>${r[2]} \u00d7 ${r[3]}</code> at ${r[0]}, ${r[1]}: ${names.join(', then ')}</li>`);
+ }
+ mark($('flash'),damaged);damaged=[];events++;copied+=pixels;
+ const share=pixels/(W*H)*100,all=events*W*H/copied;
+ $('bits').innerHTML=[[number(pixels*4),'bytes to the screen, this time'],[(share<1?share.toFixed(1):Math.round(share))+' %','of the whole screen'],[number(events),events==1?'time painted so far':'times painted so far'],[all>=1.05?all.toFixed(all<10?1:0)+'\u00d7':'\u2013','as much, if everything was painted each time']].map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
+ $('paints').innerHTML=notes.join('');$('verdict').textContent=why;
+ $('fronts').innerHTML=stack.slice().sort((a,b)=>a.k-b.k).map(w=>`<button class="go" data-k="${w.k}"${w==front()?' disabled':''}>${esc(w.n)} to the front</button>`).join('')+'<button class="go" data-k="-1">Start over</button>';
+}
+const SAY={
+ start:'This is the first time, so everything has to be painted, from the desktop to the pointer.',
+ point:'Only the pointer has moved. That\u2019s two small squares, or one if they overlap.',
+ outline:'The four sides of the outline overlap in the corners, so damage() has made one large rectangle of them, although only a thin line has changed.',
+ drop:'The window has a new place. Its old one has to be painted too, because that is where you see again what was behind it.',
+ front:'One window comes to the front, and another one is not active any more. Both titles change their color, so both windows are painted.',
+ same:'It was in front already. The server paints it anyway, because that is simpler than to check.'};
+function bring(w){
+ const before=front();stack.splice(stack.indexOf(w),1);stack.push(w);damage(w.r);
+ if(before!=w){damage(before.r);return'front'}
+ return'same';
+}
+function place(x,y){const w=front();damage(w.r);w.r=[x,y,w.r[2],w.r[3]];damage(w.r)}
+function at(e){const b=$('screen').getBoundingClientRect();return[Math.max(0,Math.min(W-1,Math.round((e.clientX-b.left)*W/b.width))),Math.max(0,Math.min(H-1,Math.round((e.clientY-b.top)*H/b.height)))]}
+const inside=(p,r)=>p[0]>=r[0]&&p[1]>=r[1]&&p[0]<r[0]+r[2]&&p[1]<r[1]+r[3];
+const under=p=>[...stack].reverse().find(w=>inside(p,w.r)),onTitle=(w,p)=>w&&p[1]<w.r[1]+TITLE[0]+TITLE[1]+2;
+function movePointer(p){damage(pointerPlace());pointer=p;damage(pointerPlace())}
+$('screen').onpointerdown=e=>{if(!ready)return;const p=at(e),w=under(p);movePointer(p);if(!w){repaint(SAY.point);return}
+ const why=bring(w);if(onTitle(w,p)){held=[p[0],p[1]];$('screen').setPointerCapture(e.pointerId)}repaint(SAY[why])};
+$('screen').onpointermove=e=>{if(!ready)return;const p=at(e);if(p[0]==pointer[0]&&p[1]==pointer[1])return;movePointer(p);
+ if(held){if(outline)sides(outline,damage);const r=front().r;outline=[r[0]+p[0]-held[0],r[1]+p[1]-held[1],r[2],r[3]];sides(outline,damage)}
+ repaint(held?SAY.outline:SAY.point)};
+$('screen').onpointerup=$('screen').onpointercancel=()=>{if(!held)return;held=null;if(!outline)return;
+ const r=outline;sides(r,damage);outline=null;place(r[0],r[1]);repaint(SAY.drop)};
+// On a touch screen, only a title keeps the page from scrolling.
+$('screen').addEventListener('touchstart',e=>{const p=at(e.touches[0]);if(onTitle(under(p),p))e.preventDefault()},{passive:false});
+$('screen').onkeydown=e=>{const d={ArrowLeft:[-16,0],ArrowRight:[16,0],ArrowUp:[0,-16],ArrowDown:[0,16]}[e.key];if(!d||!ready)return;
+ e.preventDefault();e.stopPropagation();const r=front().r;place(Math.max(20-r[2],Math.min(W-20,r[0]+d[0])),Math.max(0,Math.min(H-20,r[1]+d[1])));repaint(SAY.drop)};
+$('fronts').onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=+b.dataset.k;
+ if(k<0)begin();else repaint(SAY[bring(stack.find(w=>w.k==k))]);
+ ($('fronts').querySelector(`[data-k="${k}"]:not(:disabled)`)||$('fronts').querySelector('button:not(:disabled)')).focus({preventScroll:true})};
+let loaded;
+function begin(){stack=START.map(([n,,x,y,w,h],k)=>({n,k,r:[x,y,w,h],on:loaded[k],off:inactive(loaded[k],[x,y,w,h])}));pointer=[560,300];outline=held=null;copied=events=0;damaged=[];damage([0,0,W,H]);repaint(SAY.start);$('flash').innerHTML=''}
+Promise.all(START.map(([,pic])=>{const i=new Image;i.src=PICTURES[pic];return i.decode().then(()=>i)})).then(l=>{loaded=l;ready=true;begin()});
+route();
+}</script>
+</body>
+</html>

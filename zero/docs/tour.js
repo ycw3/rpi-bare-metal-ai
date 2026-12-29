@@ -5,7 +5,7 @@
 //   J             the journeys, each with a list of steps
 //   drawPanel(s)  fills the panel that shows the state of the machine after step s
 
-const KW=/^(static|register|pid_t|ssize_t|uintptr_t|int32_t|int64_t|uint16_t|void|const|char|int|unsigned|long|short|bool|if|else|while|for|do|return|switch|case|default|break|continue|struct|enum|extern|volatile|inline|true|false|sizeof|uint8_t|uint32_t|uint64_t|size_t|va_list|KEEP|ALIGN|ENTRY|SECTIONS|PHDRS|cpsid|mov|mcr|mrc|orr|ldr|cmp|strlo|blo|bl|b)$/;
+const KW=/^(static|_Noreturn|hidden|weak|register|pid_t|ssize_t|uintptr_t|int32_t|int64_t|uint16_t|void|const|char|int|unsigned|long|short|bool|if|else|while|for|do|return|switch|case|default|break|continue|struct|enum|extern|volatile|inline|true|false|sizeof|uint8_t|uint32_t|uint64_t|size_t|va_list|KEEP|ALIGN|ENTRY|SECTIONS|PHDRS|cpsid|svc|swi|tst|mov|mcr|mrc|orr|ldr|cmp|strlo|blo|bl|b)$/;
 const cache={};
 function paint(f){
  if(cache[f])return cache[f];
@@ -26,7 +26,9 @@ function show(focus){
  $('title').textContent=s.t;$('text').textContent=s.x;
  if($('chain'))$('chain').innerHTML=s.q.map((q,i)=>i==s.q.length-1?`<span><b>${esc(q)}</b></span>`:`<span>${esc(q)}</span>`).join('')||'<span>Before our code runs</span>';
  const first=s.l[0][0],last=s.l[0][1];
- $('file').textContent='zero/'+s.f;$('file').href=`https://github.com/ycw3/rpi-bare-metal-ai/blob/${D.sha}/zero/${s.f}#L${first}-L${last}`;
+ const musl=s.f.startsWith('musl/')&&s.f.slice(5); // the C library's files have a home of their own
+ $('file').textContent=musl?'musl-1.2.6/'+musl:'zero/'+s.f;
+ $('file').href=musl?`https://git.musl-libc.org/cgit/musl/tree/${musl}?h=v1.2.6#n${first}`:`https://github.com/ycw3/rpi-bare-metal-ai/blob/${D.sha}/zero/${s.f}#L${first}-L${last}`;
  $('where').textContent='Line'+(s.l.length==1&&first==last?' ':'s ')+s.l.map(([a,b])=>a==b?a:a+'\u2013'+b).join(', ');
  const pre=$('src');
  pre.innerHTML='<div>'+paint(s.f).map((t,i)=>`<span class="ln${s.l.some(([a,b])=>i+1>=a&&i+1<=b)?' on':''}"><i>${i+1}</i>${t||' '}</span>`).join('')+'</div>';

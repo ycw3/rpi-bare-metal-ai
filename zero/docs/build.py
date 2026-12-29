@@ -1,8 +1,9 @@
 """Builds the code walkthrough in docs/zero/. Run it with "make docs".
 
-There are two pages, first.html and system.html. This script adds the parts they share,
-style.css and tour.js, and the kernel's source code, so the code on the pages is always
-the real thing.
+There is one page for each part: first.html, system.html, musl.html and windows.html. This
+script adds what they share, style.css and tour.js, and the source code, so the code on the
+pages is always the real thing. Files that start with musl/ are the C library's. They come
+from the archive in third_party/musl/.
 
 Each step in a page names the lines it is about by their exact text:
 
@@ -15,14 +16,19 @@ Each page explains one version of the kernel, so the source comes from that comm
 than from the files as they are now. To move a page to a newer version, change its commit
 in PAGES. The build stops if a line it needs is gone, and tells you which step to update.
 Everything else has to be checked by hand: the explanations, the memory map in first.html,
-the debugger output, and page-tables.json, which was read from the memory of a running
-kernel.
+the debugger output, page-tables.json, which was read from the memory of a running kernel,
+and the screenshots in pictures/, which were taken in QEMU with a screen of 640x480.
 """
 
+import base64
+import functools
+import html
+import io
 import json
 import re
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent
@@ -41,12 +47,37 @@ PAGES = [
         "system/index.html",
         "6f78c1dfc989af1ca5ad8fbfa4508a4f79faac9d40af642f59bf657f3fe4e612",
     ),
+    (
+        "musl.html",
+        "musl/index.html",
+        "025b10bd5a296995db77d660d6c419a4d6dee97b5e5f361381cb1b73163bde1f",
+    ),
+    (
+        "windows.html",
+        "windows/index.html",
+        "025b10bd5a296995db77d660d6c419a4d6dee97b5e5f361381cb1b73163bde1f",
+    ),
 ]
+
+MUSL = "third_party/musl/musl-1.2.6.tar.gz"
+
+
+@functools.cache
+def read_file(commit, file):
+    command = ["git", "-C", ZERO, "show", f"{commit}:./{file}"]
+    return subprocess.check_output(command)
 
 
 def read_source(commit, file):
-    command = ["git", "-C", ZERO, "show", f"{commit}:./{file}"]
-    return subprocess.check_output(command, text=True)
+    if file.startswith("musl/"):
+        with tarfile.open(fileobj=io.BytesIO(read_file(commit, MUSL))) as archive:
+            member = archive.extractfile("musl-1.2.6/" + file[len("musl/") :])
+            return member.read().decode()
+    return read_file(commit, file).decode()
+
+
+def read_musl_license(commit):
+    return read_source(commit, "musl/COPYRIGHT").split("\n\nAuthors/contributors")[0]
 
 
 def find_range(file, lines, wanted):
@@ -62,6 +93,13 @@ def find_range(file, lines, wanted):
     return [start + 1, end + 1]
 
 
+def read_pictures():
+    return {
+        path.stem: "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()
+        for path in sorted((DOCS / "pictures").glob("*.png"))
+    }
+
+
 def read_font(commit):
     glyph_bytes = re.findall(r"0x([0-9a-f]{2}),", read_source(commit, "kernel/font.c"))
     return ["".join(glyph_bytes[i : i + 16]) for i in range(0, len(glyph_bytes), 16)]
@@ -73,6 +111,7 @@ def build(name, output, commit):
 
     files = sorted({match[1] for match in step.finditer(page)})
     source = {file: read_source(commit, file) for file in files}
+    uses_musl = any(file.startswith("musl/") for file in files)
     lines = {file: text.split("\n") for file, text in source.items()}
 
     def number_step(match):
@@ -96,6 +135,8 @@ def build(name, output, commit):
         "/*TOUR*/": (DOCS / "tour.js").read_text(),
         "/*TABLES*/": (DOCS / "page-tables.json").read_text().strip(),
         "/*DATA*/": data.replace("</", "<\\/"),
+        "/*PICTURES*/": json.dumps(read_pictures()),
+        "/*MUSL_LICENSE*/": html.escape(read_musl_license(commit)) if uses_musl else "",
     }.items():
         page = page.replace(placeholder, content)
 
