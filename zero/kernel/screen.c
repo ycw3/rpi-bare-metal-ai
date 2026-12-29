@@ -1,7 +1,11 @@
 #include "screen.h"
 
+#include "arch/mmu.h"
 #include "font.h"
 #include "hal.h"
+#include "kerrno.h"
+#include "screen_info.h"
+#include "user_memory.h"
 
 #define FOREGROUND 0xFFD0D0D0u
 #define BACKGROUND 0xFF000000u
@@ -19,12 +23,16 @@ static unsigned columns, rows;
 // character then wraps, but a newline doesn't leave a blank line behind.
 static unsigned cursor_column, cursor_row;
 
+static bool is_lent; // to a program
+
 // What the screen shows. Scrolling works from this, because reading pixels back
 // is very slow.
 static char cells[MAX_ROWS][MAX_COLUMNS];
 
 static void draw_cell(unsigned column, unsigned row, bool inverted)
 {
+    if (is_lent)
+        return;
     const uint8_t *glyph = font_glyphs[cells[row][column] - FONT_FIRST];
     uint32_t on = inverted ? BACKGROUND : FOREGROUND;
     uint32_t off = inverted ? FOREGROUND : BACKGROUND;
@@ -83,7 +91,22 @@ static void put_visible(char c)
     cursor_column++;
 }
 
-bool screen_init(struct screen_info *info)
+static void draw_everything(void)
+{
+    for (unsigned y = 0; y < fb.height; y++) {
+        for (unsigned x = 0; x < fb.width; x++)
+            fb.pixels[y * fb.stride + x] = BACKGROUND;
+    }
+    for (unsigned row = 0; row < rows; row++) {
+        for (unsigned column = 0; column < columns; column++) {
+            if (cells[row][column] != ' ')
+                draw_cell(column, row, false);
+        }
+    }
+    draw_cursor(true);
+}
+
+bool screen_init(void)
 {
     if (!framebuffer_init(&fb))
         return false;
@@ -100,20 +123,11 @@ bool screen_init(struct screen_info *info)
     if (rows > MAX_ROWS)
         rows = MAX_ROWS;
 
-    for (unsigned y = 0; y < fb.height; y++) {
-        for (unsigned x = 0; x < fb.width; x++)
-            fb.pixels[y * fb.stride + x] = BACKGROUND;
-    }
     for (unsigned row = 0; row < rows; row++) {
         for (unsigned column = 0; column < columns; column++)
             cells[row][column] = ' ';
     }
-    draw_cursor(true);
-
-    info->width = fb.width;
-    info->height = fb.height;
-    info->columns = columns;
-    info->rows = rows;
+    draw_everything();
     return true;
 }
 
@@ -150,4 +164,50 @@ void screen_putc(char c)
         break;
     }
     draw_cursor(true);
+}
+
+// Lending the screen to a program
+
+int screen_open(struct file *file)
+{
+    (void)file;
+    if (rows == 0)
+        return -ENODEV;
+    if (is_lent)
+        return -EBUSY;
+    is_lent = true;
+    return 0;
+}
+
+int screen_control(struct file *file, unsigned request, uintptr_t argument)
+{
+    (void)file;
+    if (request != SCREEN_GET_INFO)
+        return -ENOTTY;
+    struct screen_info info = {
+        .width = fb.width, .height = fb.height, .stride = fb.stride,
+        .size = PAGE_ROUND_UP(fb.height * fb.stride * sizeof *fb.pixels),
+    };
+    return copy_to_program(argument, &info, sizeof info);
+}
+
+void *screen_page(struct file *file, uint32_t number)
+{
+    (void)file;
+    uint32_t count = PAGE_ROUND_UP(fb.height * fb.stride * sizeof *fb.pixels) / PAGE_SIZE;
+    return number < count ? (uint8_t *)fb.pixels + number * PAGE_SIZE : NULL;
+}
+
+void screen_close(struct file *file)
+{
+    (void)file;
+    screen_take_back();
+}
+
+void screen_take_back(void)
+{
+    if (!is_lent)
+        return;
+    is_lent = false;
+    draw_everything();
 }

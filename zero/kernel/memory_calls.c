@@ -96,15 +96,32 @@ static bool is_valid_range(uintptr_t start, size_t size)
         && size <= USER_END - start;
 }
 
+// Lets the program use the pages of a file directly, so that everyone who does the same sees
+// what the others write there.
+static int share_pages(struct file *file, uint32_t first_page, uintptr_t start, size_t size,
+                       unsigned protection)
+{
+    unsigned flags = protection | MAP_IS_SHARED
+                   | (file->operations->is_uncached ? MAP_UNCACHED : 0);
+    for (size_t done = 0; done < size; done += PAGE_SIZE) {
+        void *page = file->operations->page(file, first_page + done / PAGE_SIZE);
+        if (page)
+            page_share(page);
+        if (!page || !mmu_map(current->page_table, start + done, page, flags)) {
+            if (page)
+                page_free(page);
+            mmu_unmap(current->page_table, start, start + done);
+            return page ? -ENOMEM : -EINVAL; // the file isn't that long
+        }
+    }
+    return 0;
+}
+
 int sys_mmap2(uintptr_t address, size_t size, unsigned protection, int flags, int fd,
               uint32_t first_page)
 {
     int sharing = flags & (MAP_SHARED | MAP_PRIVATE);
     if (size == 0 || (sharing != MAP_SHARED && sharing != MAP_PRIVATE))
-        return -EINVAL;
-    // Every process has its own copy of its memory, so changes can't be seen by others, or
-    // end up in the file. Memory that never changes is fine.
-    if (sharing == MAP_SHARED && (protection & PROT_WRITE))
         return -EINVAL;
     if (size > USER_END - USER_START)
         return -ENOMEM;
@@ -117,7 +134,16 @@ int sys_mmap2(uintptr_t address, size_t size, unsigned protection, int flags, in
             return -EBADF;
         if ((file->flags & O_ACCMODE) == O_WRONLY)
             return -EACCES;
-        if (!file->operations->read || !file->operations->seek)
+        // Files on the SD card can't be shared, but if the program only wants to read, a
+        // copy will do.
+        bool can_share = sharing == MAP_SHARED && file->operations->page;
+        if (sharing == MAP_SHARED && (protection & PROT_WRITE)) {
+            if ((file->flags & O_ACCMODE) != O_RDWR)
+                return -EACCES;
+            if (!can_share)
+                return -ENODEV;
+        }
+        if (!can_share && (!file->operations->read || !file->operations->seek))
             return -ENODEV;
     }
 
@@ -131,7 +157,14 @@ int sys_mmap2(uintptr_t address, size_t size, unsigned protection, int flags, in
             return -ENOMEM;
     }
 
-    if (!add_pages(address, address + size, protection & PROT_ALL))
+    protection &= PROT_ALL;
+    if (file && sharing == MAP_SHARED && file->operations->page) {
+        int error = share_pages(file, first_page, address, size, protection);
+        return error ? error : (int)address;
+    }
+
+    if (!add_pages(address, address + size,
+                   protection | (sharing == MAP_SHARED ? MAP_IS_SHARED : 0)))
         return -ENOMEM;
     int error = file ? read_pages(file, first_page, address, size) : 0;
     if (error) {

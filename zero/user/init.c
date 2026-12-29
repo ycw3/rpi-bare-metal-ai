@@ -9,7 +9,7 @@ int main(void)
 {
     static char *const environment[] = { "PATH=/bin:/sd/bin", "HOME=/", NULL };
 
-    printf("\nWelcome! Type \"help\" for a list of commands.\n");
+    printf("\nWelcome! Type \"help\" for a list of commands, or \"win\" for windows.\n");
     for (;;) {
         pid_t shell = fork();
         if (shell == 0) {

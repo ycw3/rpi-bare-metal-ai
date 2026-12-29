@@ -172,6 +172,7 @@ static int make_call(struct trap_frame *frame)
     case SYS_PWRITE64:       return sys_pwrite64(r[0], r[1], r[2], wide(r[4], r[5]));
     case SYS_LSEEK:          return sys_lseek(r[0], r[1], r[2]);
     case SYS_LLSEEK:         return sys_llseek(r[0], r[1], r[2], r[3], r[4]);
+    case SYS_POLL:           return sys_poll(r[0], r[1], r[2]);
     case SYS_OPEN:           return sys_open(r[0], r[1]);
     case SYS_CLOSE:          return sys_close(r[0]);
     case SYS_DUP:            return sys_dup(r[0]);
@@ -194,10 +195,22 @@ static int make_call(struct trap_frame *frame)
     case SYS_FTRUNCATE64:    return sys_ftruncate64(r[0], wide(r[2], r[3]));
     case SYS_FSYNC:          return sys_fsync(r[0]);
 
+    case SYS_SOCKET:         return sys_socket(r[0], r[1]);
+    case SYS_SOCKETPAIR:     return sys_socketpair(r[0], r[1], r[3]);
+    case SYS_BIND:           return sys_bind(r[0], r[1], r[2]);
+    case SYS_LISTEN:         return sys_listen(r[0]);
+    case SYS_CONNECT:        return sys_connect(r[0], r[1], r[2]);
+    case SYS_ACCEPT:         return sys_accept4(r[0], r[1], r[2], 0);
+    case SYS_ACCEPT4:        return sys_accept4(r[0], r[1], r[2], r[3]);
+    case SYS_SENDTO:         return sys_sendto(r[0], r[1], r[2], r[3]);
+    case SYS_RECVFROM:       return sys_recvfrom(r[0], r[1], r[2], r[3]);
+    case SYS_SHUTDOWN:       return sys_shutdown(r[0], r[1]);
+
     case SYS_BRK:            return sys_brk(r[0]);
     case SYS_MMAP2:          return sys_mmap2(r[0], r[1], r[2], r[3], r[4], r[5]);
     case SYS_MUNMAP:         return sys_munmap(r[0], r[1]);
     case SYS_MPROTECT:       return sys_mprotect(r[0], r[1], r[2]);
+    case SYS_MSYNC:          return 0; // shared memory never differs from its file
 
     case SYS_CLOCK_GETTIME64: return sys_clock_gettime64(r[0], r[1]);
     case SYS_CLOCK_GETRES:    return sys_clock_getres(r[0], r[1]);
@@ -231,6 +244,7 @@ static int make_call(struct trap_frame *frame)
     case SYS_WAIT4:           return sys_wait4(r[0], r[1], r[2], r[3]);
     case SYS_SETPGID:         return process_set_group(r[0], r[1]);
     case SYS_GETPGID:         return process_get_group(r[0]);
+    case SYS_SETSID:          process_set_group(0, 0); return current->group;
     case SYS_SET_TLS:         return sys_set_tls(r[0]);
     case SYS_UNAME:           return sys_uname(r[0]);
 

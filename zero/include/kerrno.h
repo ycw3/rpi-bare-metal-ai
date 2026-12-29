@@ -33,7 +33,14 @@
 #define ENAMETOOLONG 36 // name too long
 #define ENOSYS       38 // no such system call
 #define ENOTEMPTY    39 // directory not empty
+#define ENOTSOCK     88 // not a socket
+#define EPROTONOSUPPORT 93 // no such kind of socket
+#define EAFNOSUPPORT 97 // no such kind of network
+#define EADDRINUSE   98 // somebody else has this name
+#define EISCONN      106 // already connected
+#define ENOTCONN     107 // not connected
 #define ETIMEDOUT    110 // took too long
+#define ECONNREFUSED 111 // nobody listens there
 
 // A system call that was stopped by a signal returns this if it can simply be made again
 // afterwards. Programs never see it: the call either is made again, or returns EINTR.

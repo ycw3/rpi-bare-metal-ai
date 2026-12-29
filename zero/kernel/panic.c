@@ -4,6 +4,7 @@
 
 #include "hal.h"
 #include "kprintf.h"
+#include "screen.h"
 
 #define FAST_BLINK_US 80000
 
@@ -17,6 +18,7 @@ void halt(void)
 
 void panic(const char *format, ...)
 {
+    screen_take_back();
     kprintf("\n*** Kernel panic: ");
     va_list args;
     va_start(args, format);

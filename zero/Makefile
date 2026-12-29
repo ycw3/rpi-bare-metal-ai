@@ -27,9 +27,10 @@ LDFLAGS  := $(CPUFLAGS) -nostdlib -static -T linker.ld -Wl,--build-id=none
 
 SOURCES := $(wildcard arch/*.S arch/*.c board/*.c kernel/*.c) \
            third_party/fatfs/ff.c third_party/fatfs/ffunicode.c
-OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES)) $(BUILD)/user/ramdisk.S.o
+KERNEL_OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES))
+OBJECTS        := $(KERNEL_OBJECTS) $(BUILD)/user/ramdisk.S.o
 
-.PHONY: all run debug gdb test test-boot test-printf test-path disasm sdcard docs where clean help
+.PHONY: all run debug gdb test test-boot test-gui test-printf test-path disasm sdcard docs where clean help
 
 all: $(IMG)
 
@@ -39,7 +40,9 @@ $(IMG): $(ELF)
 $(ELF): $(OBJECTS) linker.ld
 	$(CROSS)gcc $(LDFLAGS) -o $@ $(OBJECTS) -lgcc
 
-$(BUILD)/%.o: % Makefile
+# Only for these files. Programs have a rule of their own further down, and if this one
+# matched them too, old versions of make would use it, because it comes first.
+$(KERNEL_OBJECTS): $(BUILD)/%.o: % Makefile
 	@mkdir -p $(dir $@)
 	$(CROSS)gcc $(CFLAGS) -c $< -o $@
 
@@ -60,8 +63,10 @@ $(CARD): $(BUILD)/make_card $(CARD_FILES)
 # usual "-kernel kernel.img" would treat it as Linux and load it at 0x10000.
 QEMUFLAGS := -M raspi0 -device loader,file=$(IMG),addr=0x8000,cpu-num=0 \
              -monitor none -serial stdio
-# A USB keyboard, which is what you type on when the window with the screen is active.
-QEMUUSB    := -device usb-kbd,usb_version=1
+# A USB keyboard and mouse, which are what you use when the window with the screen is active.
+# The Pi has only one port, so they are behind a hub.
+QEMUUSB    := -device usb-hub,port=1 -device usb-kbd,port=1.1,usb_version=1 \
+              -device usb-mouse,port=1.2,usb_version=1
 # The size of the pretend HDMI display.
 QEMUSCREEN := -global bcm2835-fb.xres=1280 -global bcm2835-fb.yres=720
 QEMUCARD   := -drive file=$(CARD),if=sd,format=raw
@@ -77,10 +82,13 @@ debug: $(IMG) $(CARD)
 gdb: $(ELF)
 	$(GDB) $(ELF) -ex "target remote :1234"
 
-test: test-printf test-path test-boot
+test: test-printf test-path test-boot test-gui
 
 test-boot: $(IMG) $(CARD)
 	$(PYTHON) tests/boot_test.py $(BUILD) $(QEMU) $(QEMUFLAGS)
+
+test-gui: $(IMG) $(CARD)
+	$(PYTHON) tests/gui_test.py $(BUILD) $(QEMU) $(QEMUFLAGS)
 
 # Runs on this computer, not the Pi: compares our printf with the C library's.
 test-printf:
@@ -120,9 +128,11 @@ $(MUSL_LIBRARY): $(MUSL_SOURCE)
 		|| { tail $(BUILD)/musl-build/make.log; exit 1; }
 	@touch $@
 
-# Programs. Each .c file in user/ is one. They are separate from the kernel: all they
-# share with it is the list of system calls.
-#
+# Programs. Each .c file in user/ is one. Those that are too large for that have a
+# directory with their name. They are separate from the kernel: all they share with it is
+# the list of system calls.
+LARGE_PROGRAMS := win
+
 # The compiler is made for programs without an operating system, and comes with another C
 # library. -nostdinc and -nostdlib make it forget that one, so the headers, the code around
 # main() and the library itself all have to be named here. -lgcc is the compiler's own
@@ -130,17 +140,45 @@ $(MUSL_LIBRARY): $(MUSL_SOURCE)
 # that programs share with the kernel. Others have the same names as the C library's.
 #
 # -ffunction-sections and --gc-sections: leave out functions that aren't used.
-PROGRAMS    := $(patsubst user/%.c,$(BUILD)/user/%.elf,$(wildcard user/*.c))
+PROGRAMS    := $(patsubst user/%.c,$(BUILD)/user/%.elf,$(wildcard user/*.c)) \
+               $(patsubst %,$(BUILD)/user/%.elf,$(LARGE_PROGRAMS))
 USER_CFLAGS := $(USER_CPUFLAGS) -std=gnu11 -O2 -g -Wall -Wextra -ffunction-sections \
                -nostdinc -isystem $(MUSL)/include \
-               -isystem $(shell $(CROSS)gcc -print-file-name=include) -iquote include -MMD -MP
+               -isystem $(shell $(CROSS)gcc -print-file-name=include) -iquote include \
+               -iquote user -MMD -MP
 
-$(BUILD)/user/%.elf: $(BUILD)/user/%.c.o user/program.ld
-	$(CROSS)gcc $(USER_CFLAGS) -nostdlib -static -T user/program.ld \
-		-Wl,--build-id=none -Wl,--gc-sections -Wl,-z,noexecstack \
-		-o $(@:.elf=.debug.elf) $(MUSL)/lib/crt1.o $(MUSL)/lib/crti.o $< \
-		-Wl,--start-group $(MUSL_LIBRARY) -lgcc -Wl,--end-group $(MUSL)/lib/crtn.o
-	$(CROSS)strip -o $@ $(@:.elf=.debug.elf)
+# What the programs with windows have in common. The linker takes only what a program uses.
+# The text screen's font is the kernel's.
+GUI_LIBRARY := $(BUILD)/user/gui/libgui.a
+GUI_OBJECTS := $(patsubst %,$(BUILD)/%.o,$(wildcard user/gui/*.c)) $(BUILD)/user/gui/font.c.o
+
+$(GUI_LIBRARY): $(GUI_OBJECTS)
+	@rm -f $@
+	$(CROSS)ar rcs $@ $^
+
+$(BUILD)/user/gui/font.c.o: kernel/font.c Makefile $(MUSL_LIBRARY)
+	@mkdir -p $(dir $@)
+	$(CROSS)gcc $(USER_CFLAGS) -c $< -o $@
+
+define LINK_PROGRAM
+$(CROSS)gcc $(USER_CFLAGS) -nostdlib -static -T user/program.ld \
+	-Wl,--build-id=none -Wl,--gc-sections -Wl,-z,noexecstack \
+	-o $(@:.elf=.debug.elf) $(MUSL)/lib/crt1.o $(MUSL)/lib/crti.o $(filter %.c.o,$^) $(GUI_LIBRARY) \
+	-Wl,--start-group $(MUSL_LIBRARY) -lgcc -Wl,--end-group $(MUSL)/lib/crtn.o
+$(CROSS)strip -o $@ $(@:.elf=.debug.elf)
+endef
+
+$(BUILD)/user/%.elf: $(BUILD)/user/%.c.o $(GUI_LIBRARY) user/program.ld
+	$(LINK_PROGRAM)
+
+define LARGE_PROGRAM
+$(BUILD)/user/$(1).elf: $(patsubst %,$(BUILD)/%.o,$(wildcard user/$(1)/*.c)) \
+                        $(GUI_LIBRARY) user/program.ld
+	$$(LINK_PROGRAM)
+
+-include $(patsubst %,$(BUILD)/%.d,$(wildcard user/$(1)/*.c))
+endef
+$(foreach program,$(LARGE_PROGRAMS),$(eval $(call LARGE_PROGRAM,$(program))))
 
 $(BUILD)/user/%.c.o: user/%.c Makefile $(MUSL_LIBRARY)
 	@mkdir -p $(dir $@)
@@ -198,4 +236,4 @@ help:
 	@echo "make docs     rebuild the code walkthrough in ../docs/zero/"
 	@echo "make clean    delete build/"
 
--include $(OBJECTS:.o=.d) $(PROGRAMS:.elf=.c.d)
+-include $(OBJECTS:.o=.d) $(PROGRAMS:.elf=.c.d) $(GUI_OBJECTS:.o=.d)

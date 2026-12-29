@@ -1,144 +1,185 @@
 #include "tty.h"
 
-#include <stdbool.h>
-
 #include "arch/cpu.h"
 #include "console.h"
 #include "hal.h"
 #include "kerrno.h"
 #include "kstring.h"
+#include "pipe.h"
+#include "poll.h"
 #include "process.h"
+#include "screen.h"
+#include "user_memory.h"
 
 #define KEY_CTRL_C    3
 #define KEY_CTRL_D    4
 #define KEY_BACKSPACE 8
 #define KEY_DELETE    127 // what the Backspace key sends on most terminals
 
-// Characters that have been typed but not read yet. The interrupt handler adds
-// them at one end and get_key() takes them from the other. The counters only ever
-// go up; the remainder says where in the array to look.
-#define KEYS_SIZE 1024
-static char keys[KEYS_SIZE];
-static volatile unsigned keys_added, keys_taken;
-
-// The line being typed or handed out.
-#define LINE_SIZE 256
-static char line[LINE_SIZE];
-static size_t line_length, line_used;
-static bool busy; // a process is in the middle of tty_read()
-
-// The line isn't complete, because the process that was reading it got a signal. The next
-// one to read continues it...
-static bool line_is_unfinished;
-// ...unless the signal was from Ctrl-C.
-static volatile bool line_was_dropped;
-
-static int foreground;
+struct terminal console;
 
 // Usually runs inside an interrupt. It must not print: the interrupt may have arrived
 // in the middle of another print.
-void tty_key_typed(char c)
+void tty_key_typed(struct terminal *t, char c)
 {
-    if (c == KEY_CTRL_C && process_signal(-foreground, SIGINT) > 0) {
-        line_was_dropped = true;
+    if (c == KEY_CTRL_C && process_signal(-t->foreground, SIGINT) > 0) {
+        t->line_was_dropped = true;
         return;
     }
-    if (keys_added - keys_taken < KEYS_SIZE) // if it's full, drop it
-        keys[keys_added++ % KEYS_SIZE] = c;
-    threads_wake(keys);
+    if (t->keys_added - t->keys_taken < KEYS_SIZE) // if it's full, drop it
+        t->keys[t->keys_added++ % KEYS_SIZE] = c;
+    threads_wake(t);
+    poll_changed();
+}
+
+static void key_on_serial_port(char c)
+{
+    tty_key_typed(&console, c);
 }
 
 void tty_init(void)
 {
-    serial_on_input(tty_key_typed);
+    serial_on_input(key_on_serial_port);
 }
 
-void tty_set_foreground(int group)
+// Shows a character that was typed.
+static void show(struct terminal *t, char c)
 {
-    foreground = group;
+    if (t->output)
+        pipe_write(t->output, &c, 1, O_NONBLOCK); // if it's full, so is the screen
+    else
+        console_putc(c);
 }
 
-int tty_get_foreground(void)
+// Handles one key while the user edits the line.
+static void edit(struct terminal *t, char c)
 {
-    return foreground;
-}
+    if (c == '\r') // the Enter key
+        c = '\n';
 
-// Returns the next key, or a negative error number.
-static int get_key(void)
-{
-    int result = 0;
-    uint32_t before = cpu_interrupts_block();
-    while (!result && keys_added == keys_taken) {
-        if (!thread_wait(keys))
-            result = -ERESTART;
+    if (c == KEY_CTRL_C) { // nobody wanted to be stopped, so start again
+        show(t, '^');
+        show(t, 'C');
+        t->line_length = 0;
+        c = '\n';
     }
-    if (!result)
-        result = (unsigned char)keys[keys_taken++ % KEYS_SIZE];
-    cpu_interrupts_restore(before);
-    return result;
-}
 
-static int edit_line(void)
-{
-    if (!line_is_unfinished || line_was_dropped)
-        line_length = line_used = 0;
-    line_is_unfinished = line_was_dropped = false;
-    for (;;) {
-        int c = get_key();
-        if (c < 0) {
-            line_is_unfinished = true;
-            return c;
+    if (c == KEY_CTRL_D) {
+        t->line_is_complete = true;
+    } else if (c == KEY_BACKSPACE || c == KEY_DELETE) {
+        if (t->line_length > 0) {
+            t->line_length--;
+            show(t, '\b'); // step back,
+            show(t, ' ');  // cover the character,
+            show(t, '\b'); // and step back again
         }
-        if (c == '\r') // the Enter key
-            c = '\n';
-
-        if (c == KEY_CTRL_C) {
-            console_putc('^');
-            console_putc('C');
-            line_length = 0;
-            c = '\n';
-        }
-
-        if (c == KEY_CTRL_D) {
-            return 0;
-        } else if (c == KEY_BACKSPACE || c == KEY_DELETE) {
-            if (line_length > 0) {
-                line_length--;
-                console_putc('\b'); // step back,
-                console_putc(' ');  // cover the character,
-                console_putc('\b'); // and step back again
-            }
-        } else if (c == '\n' || line_length < LINE_SIZE - 1) { // keep room for \n
-            line[line_length++] = c;
-            console_putc(c);
-            if (c == '\n')
-                return 0;
-        }
+    } else if (c == '\n' || t->line_length < LINE_SIZE - 1) { // keep room for \n
+        t->line[t->line_length++] = c;
+        show(t, c);
+        t->line_is_complete = c == '\n';
     }
 }
 
-int tty_read(char *buffer, size_t size)
+bool tty_edit_line(struct terminal *t)
 {
-    uint32_t before = cpu_interrupts_block();
-    while (busy) {
-        if (!thread_wait(&busy)) {
-            cpu_interrupts_restore(before);
+    if (t->line_was_dropped) {
+        t->line_was_dropped = false;
+        if (!t->line_is_complete)
+            t->line_length = 0;
+    }
+    while (!t->line_is_complete && t->keys_taken != t->keys_added)
+        edit(t, t->keys[t->keys_taken++ % KEYS_SIZE]);
+    return t->line_is_complete;
+}
+
+int tty_read(struct file *file, void *buffer, size_t size)
+{
+    struct terminal *t = file->data;
+    while (!tty_edit_line(t)) {
+        if (t->output && !t->has_user)
+            return 0; // nobody will ever type anything again
+        if (file->flags & O_NONBLOCK)
+            return -EAGAIN;
+        // Keys come from interrupts. One may have been pressed since we looked.
+        bool undisturbed = true;
+        uint32_t before = cpu_interrupts_block();
+        if (t->keys_added == t->keys_taken)
+            undisturbed = thread_wait(t);
+        cpu_interrupts_restore(before);
+        if (!undisturbed)
             return -ERESTART;
-        }
     }
-    busy = true;
-    cpu_interrupts_restore(before);
 
-    int error = 0;
-    if (line_is_unfinished || line_used == line_length)
-        error = edit_line();
-    size_t count = error ? 0 : line_length - line_used;
+    size_t count = t->line_length - t->line_used;
     if (count > size)
         count = size;
-    memcpy(buffer, line + line_used, count);
-    line_used += count;
+    memcpy(buffer, t->line + t->line_used, count);
+    t->line_used += count;
+    if (t->line_used == t->line_length) {
+        t->line_length = t->line_used = 0;
+        t->line_is_complete = false;
+    }
+    return count;
+}
 
-    busy = false;
-    threads_wake(&busy);
-    return error ? error : (int)count;
+int tty_write(struct file *file, const void *buffer, size_t size)
+{
+    struct terminal *t = file->data;
+    if (t->output) {
+        int result = pipe_write(t->output, buffer, size, file->flags);
+        return result == -EPIPE ? -EIO : result;
+    }
+    for (size_t i = 0; i < size; i++)
+        console_putc(((const char *)buffer)[i]);
+    return size;
+}
+
+int tty_poll(struct file *file)
+{
+    struct terminal *t = file->data;
+    bool can_read = tty_edit_line(t) || (t->output && !t->has_user);
+    return (can_read ? POLLIN : 0) | (t->output ? pipe_poll_writer(t->output) : POLLOUT);
+}
+
+int tty_control(struct file *file, unsigned request, uintptr_t argument)
+{
+    struct terminal *t = file->data;
+    int group = t->foreground;
+    struct window_size size = t->size;
+    if (!t->output) {
+        unsigned columns, rows;
+        screen_get_size(&columns, &rows); // both are 0 if there is no screen
+        size = (struct window_size){ .rows = rows, .columns = columns };
+    }
+
+    switch (request) {
+    case TIOCGWINSZ:
+        return copy_to_program(argument, &size, sizeof size);
+    case TIOCSWINSZ:
+        if (!t->output)
+            return -EINVAL;
+        if (copy_from_program(&size, argument, sizeof size) < 0)
+            return -EFAULT;
+        t->size = size;
+        process_signal(-t->foreground, SIGWINCH);
+        return 0;
+    case TIOCGPGRP:
+        return copy_to_program(argument, &group, sizeof group);
+    case TIOCSPGRP:
+        if (copy_from_program(&group, argument, sizeof group) < 0)
+            return -EFAULT;
+        t->foreground = group;
+        return 0;
+    case TIOCSCTTY: // "this is my terminal from now on"
+        t->foreground = current->group;
+        return 0;
+    default:
+        return -EINVAL;
+    }
+}
+
+int console_open(struct file *file)
+{
+    file->data = &console;
+    return 0;
 }

@@ -1,7 +1,8 @@
 # Raspberry Pi Zero W
 
 A small Unix-like system: a shell, pipes, files in memory and on the SD card, and
-programs written in ordinary C, each in memory of its own. They use musl, a C library made
+programs written in ordinary C, each in memory of its own. It also has windows, in the style
+of 1992. They use musl, a C library made
 for Linux, unchanged. The system uses the HDMI screen, a USB keyboard and the serial port.
 
 - [STAGES.md](STAGES.md) explains how it was built, step by step, and what is missing.
@@ -36,17 +37,35 @@ Run these from this directory:
 |---|---|
 | `make` | Builds `build/kernel.img`. The first time, this takes a minute longer, for the C library |
 | `make run` | Runs it in QEMU: the screen in a window, the serial port in your terminal (Ctrl-C quits) |
-| `make test` | Boots it in QEMU and tests everything from the screen to the shell |
+| `make test` | Boots it in QEMU and tests everything from the screen to the windows |
 | `make debug` | Runs it in QEMU, paused; then use `make gdb` in a second terminal |
 | `make sdcard` | Collects the files for a real Pi in `build/sdcard/` |
 | `make where ADDR=0x...` | Shows which source line an address from a crash report is |
 | `make docs` | Rebuilds the code walkthrough |
 
 You can type in the terminal, which is the serial port, or in the QEMU window, which is
-a USB keyboard.
+a USB keyboard and mouse. Click in the window to give it the mouse. QEMU shows the keys that
+give it back in the window's title.
 
 QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`.
 It keeps its contents from one run to the next. Delete it to start over.
+
+### Windows
+
+Type `win`. The Program Manager opens, with icons for the other programs. When you close it,
+the text screen comes back.
+
+| Program | What it does |
+|---|---|
+| `progman` | The Program Manager. `user/files/progman.ini` says what it shows |
+| `winfile` | The File Manager |
+| `notepad` | Edits text files |
+| `terminal` | A shell in a window |
+| `doodle` | Draws with the mouse |
+
+Alt+Tab switches between windows, Alt+F4 closes one, and Alt with an underlined letter opens a
+menu. To resize a window, drag its border. The serial port keeps working as a text terminal
+all the time.
 
 ## Run on a real Zero W
 
@@ -55,7 +74,8 @@ It keeps its contents from one run to the next. Delete it to start over.
 3. Connect a display to the mini HDMI port.
 4. Connect a USB keyboard to the micro-USB port marked **USB**, the one closer to the
    middle of the board. This takes an adapter from micro-USB to a normal USB socket, often
-   called an "OTG" adapter. The other port, marked **PWR IN**, is for power.
+   called an "OTG" adapter. The other port, marked **PWR IN**, is for power. To use a mouse
+   too, connect both to a USB hub.
 5. Power on the Pi. The green LED should turn on and off every half second, and the boot
    messages and a prompt should appear. Type `help` for a list of commands.
 
@@ -68,10 +88,10 @@ Programs can change what is on the card, so use one with nothing important on it
 | The LED doesn't blink steadily | The kernel isn't running. Check the files on the card |
 | The LED blinks fast | The kernel crashed. The screen says why |
 | `usb     nothing is plugged in` | Check the adapter, and that it's the right port. You can plug the keyboard in while the Pi is on |
-| `usb     ... is not a keyboard` | It found something else, or a keyboard that doesn't support the simple "boot" protocol |
+| `usb     ... is not a keyboard or mouse` | It found something else, or one that doesn't support the simple "boot" protocol |
 | `usb     ... failed: ...` | Something is there, but the driver couldn't talk to it. The number says what the controller reported |
 
-Bluetooth keyboards don't work. Wireless ones with a USB receiver should.
+Bluetooth keyboards and mice don't work. Wireless ones with a USB receiver should.
 
 ### The serial port
 
@@ -102,14 +122,18 @@ screen /dev/cu.usbserial-0001 115200
 | `linker.ld` | Where the kernel's parts go in memory |
 | `sdcard/config.txt` | Settings for the Pi's firmware |
 | `user/` | Programs: each `.c` file becomes a command |
+| `user/gui/` | The library for programs that have windows: drawing, buttons, menus, lists, text fields and dialogs |
+| `user/win/` | The window server, which puts the windows of all programs on the screen |
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
 | `third_party/` | FatFs, for the SD card's filesystem, and musl, the C library for programs |
 | `docs/` | The code walkthrough: its two pages, the parts they share, and the script that builds them |
-| `tests/` | The tests: `boot_test.py` runs the system in QEMU, the others run on your computer |
+| `tests/` | The tests: `boot_test.py` and `gui_test.py` run the system in QEMU, the others run on your computer |
 
 The drivers follow the
 [BCM2835 peripherals datasheet](https://datasheets.raspberrypi.com/bcm2835/bcm2835-peripherals.pdf).
 
-The font in `kernel/font.c` is [Spleen](https://github.com/fcambus/spleen) 8x16 by
+The fonts in `user/gui/fonts.c` are from the X Window System's 75 dpi fonts, by Adobe Systems
+and Digital Equipment Corporation, under the license included in that file. The one in
+`kernel/font.c` is [Spleen](https://github.com/fcambus/spleen) 8x16 by
 Frederic Cambus, under the BSD 2-Clause license included in that file.

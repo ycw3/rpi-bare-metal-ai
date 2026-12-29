@@ -42,6 +42,12 @@ void mmu_init(uintptr_t ram_end);
 #define MAP_WRITE   2u
 #define MAP_EXECUTE 4u
 
+// Another process that is made with fork() gets this page too, instead of a copy.
+#define MAP_IS_SHARED 8u
+
+// Go around the cache, because a device uses this memory too.
+#define MAP_UNCACHED 16u
+
 // Fills in the kernel's part and leaves the program's part empty.
 void mmu_table_init(uint32_t *table);
 
@@ -52,7 +58,8 @@ bool mmu_map(uint32_t *table, uintptr_t address, void *page, unsigned flags);
 // Removes and frees all pages from start to end. There may be gaps.
 void mmu_unmap(uint32_t *table, uintptr_t start, uintptr_t end);
 
-// Changes what the program may do with a page. Returns false if there is none.
+// Changes what the program may do with a page. Whether it is shared stays the same. Returns
+// false if there is none.
 bool mmu_protect(uint32_t *table, uintptr_t address, unsigned flags);
 
 // Returns where the kernel can find the page that the program sees at this address, or
@@ -63,7 +70,8 @@ void *mmu_page(const uint32_t *table, uintptr_t address);
 // set. The address can be anything.
 void *mmu_find(const uint32_t *table, uintptr_t address, bool for_writing);
 
-// Copies all of the program's memory, with its permissions, into an empty table.
+// Copies all of the program's memory, with its permissions, into an empty table. Pages
+// that are shared appear in both.
 // Returns false if there is no memory left, in which case part of it may have been
 // copied.
 bool mmu_table_copy(uint32_t *to, const uint32_t *from);

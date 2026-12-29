@@ -313,16 +313,182 @@ only gets involved when somebody has to wait.
 **Try it.** `ps` shows how many threads each process has. Take away the mutex in
 `add_carefully()` in `user/threadtest.c`, and see how many additions get lost.
 
+## Stage 14: a mouse, and events
+
+**What it adds.** The first of several stages towards windows. A USB mouse works, and a program
+can read what happens to the mouse and the keyboard from a file, `/dev/input`.
+
+**Read it in this order**
+
+1. `user/events.c`: what a program sees.
+2. `kernel/input.c`: the events that wait to be read. A mouse can move faster than a program
+   reads, so movements are added up.
+3. `usb_tick()` and `handle_report()` in `kernel/usb.c`: asking several devices for news.
+4. `explore()` in the same file: starting all over is simpler than keeping track.
+
+**The idea to take away.** The terminal turns keys into lines of text, which is all that most
+programs want. A program with windows needs to know more: which key it was, when it was
+released, and where the mouse went. So it goes around the terminal.
+
+**Try it.** Run `events` in the QEMU window. Hold Shift and press a few keys.
+
+**On the real Pi.** There is only one USB port, so a keyboard and a mouse need a hub, or a
+wireless receiver that is both.
+
+## Stage 15: programs that work together
+
+**What it adds.** Several programs can use the same
+memory, programs that weren't started together can connect to each other, and a program can
+wait for several things at once.
+
+**Read it in this order**
+
+1. `test_shared_memory()`, `test_sockets()` and `test_poll()` in `user/ipctest.c`: what is
+   possible now.
+2. `share_pages()` in `kernel/memory_calls.c`, then `get_page()` in `kernel/ramfs.c`: a file
+   in memory already consists of pages, so sharing it is easy.
+3. `page_share()` in `kernel/pages.c`: when several users have the same page, somebody has
+   to count them.
+4. `kernel/socket.c`: a connection is two pipes, one for each direction.
+5. `kernel/poll.c`: waiting for anything to happen, and then looking what it was.
+
+**The idea to take away.** Keeping programs apart was a lot of work, and now we open small,
+controlled gaps. Memory is the fast way to pass on a lot of data, such as a picture. Messages
+are the way to say that it's ready.
+
+**Try it.** Every window will need one connection and one piece of shared memory. How much
+memory is that for a window of 640x480 pixels, with 4 bytes each? And how much would have to
+be copied without sharing, for each change?
+
+## Stage 16: drawing
+
+**What it adds.** A program can have the whole screen to
+itself, and there is a library for drawing rectangles, text and icons.
+
+**Read it in this order**
+
+1. `user/picture.c`: how a program gets the screen, and most of what the library can do.
+2. `screen_open()` and what follows it in `kernel/screen.c`: the text is still there, just
+   not visible.
+3. `share_pages()` in `kernel/memory_calls.c`: sharing memory with a device is the same as
+   sharing it with another program, except for the cache.
+4. `user/gui/draw.c`, from `visible()` down.
+5. `user/gui/icons.c`: pictures as text.
+
+**The idea to take away.** The kernel doesn't draw for programs. It gives them the memory
+that is the screen, and stays out of the way. Everything else is a loop that changes numbers.
+Look for `clip` in the library: being able to say "nothing outside of this rectangle" is what
+makes windows possible that overlap.
+
+**Try it.** Change an icon, or draw your own. Then add it to the list in `user/picture.c`.
+
+## Stage 17: windows
+
+**What it adds.** Here they are. `win` is a program
+that has the screen, the keyboard and the mouse, and shows the windows of all others. They
+can overlap, and be moved, resized, minimized and maximized. It looks and works a lot like
+Windows 3.1 did in 1992.
+
+**Read it in this order**
+
+1. `user/doodle.c`: a program with a window.
+2. `user/gui/protocol.h`: what programs and the window server say to each other.
+3. `make_canvas()` and `run_once()` in `user/gui/window.c`: the program's side.
+4. `run()` and `handle_message()` in `user/win/main.c`: the server's side.
+5. `paint()` in `user/win/paint.c`: from many windows to one picture.
+6. `press()`, `move()` and `release()` in `user/win/input.c`: what the user is doing.
+7. `user/gui/frame.c`: borders and buttons are only rectangles.
+
+**The idea to take away.** Each program draws into memory of its own, and never needs to know
+whether its window can be seen. Only the server knows where the windows are. In the real
+Windows 3.1, all programs shared the same memory and took turns, so one that crashed or got
+stuck could stop everything. Here, each one is a process, and nothing that it does can hurt
+the others.
+
+**Try it.** Run `win sh -c 'doodle & doodle'`. Then type `crash window` in the terminal that
+QEMU runs in, and see what still works. Alt+Tab switches between windows, and Alt+F4 closes
+one. The second time, that works even if the program is stuck.
+
+## Stage 18: controls, and Notepad
+
+**What it adds.** Windows can have buttons, menus, lists, scroll bars and text to edit. With
+those, there is a first real program: `notepad`.
+
+**Read it in this order**
+
+1. `user/notepad.c`: most of it only says what each item in the menus does.
+2. `user/gui/widget.h`: what a control is, then what each kind can do.
+3. `user/gui/button.c`: the simplest kind.
+4. `widgets_mouse()` in `user/gui/widget.c`: who gets a click?
+5. `user/gui/menu_bar.c`: a menu is a window of its own, because it has to be able to cover
+   what is around it.
+6. `user/gui/editor.c`: the longest one. Editing text is harder than it looks.
+7. `user/gui/dialog.c`: how a program waits for an answer while its windows keep working.
+
+**The idea to take away.** The window server knows nothing about buttons and menus. To it, a
+window is only a picture. Everything in this stage happens inside the program, with nothing
+but rectangles, text, and the events that say where the mouse is.
+
+**Try it.** Run `win notepad /welcome.txt`. Alt and an underlined letter opens a menu. Copy
+something, and paste it into a second Notepad: the clipboard is a file in shared memory.
+
+## Stage 19: a terminal in a window
+
+**What it adds.** `terminal` is a window with a shell in it. Every program that prints text
+and reads lines works in there, without knowing that it's in a window.
+
+**Read it in this order**
+
+1. `struct terminal` in `include/tty.h`: there used to be one terminal, made of global
+   variables. Now there can be several.
+2. `kernel/pseudo_terminal.c`: a terminal where a program types instead of a person.
+3. `test_terminal()` in `user/ipctest.c`: both sides of it.
+4. `start_program()` and `read_output()` in `user/terminal.c`.
+
+**The idea to take away.** A program doesn't care whether its input and output are a keyboard
+and a screen, a file or a pipe. But a shell does need more than a pipe: someone has to show
+what is typed, handle Backspace, and stop programs with Ctrl-C. A pseudo terminal does all of
+that, and has a program at the other end.
+
+**Try it.** Start `win terminal`, and run `ps` in the window. Then close the window while
+`count 1000` is running. The program gets the signal `SIGHUP`, for "hang up": once, terminals
+were connected by telephone.
+
+## Stage 20: the Program Manager and the File Manager
+
+**What it adds.** With these two, you can do everything with the mouse: start programs, look
+through the files, open them, copy, rename and delete them. `win` now starts the Program
+Manager.
+
+**Read it in this order**
+
+1. `user/files/progman.ini`: what the Program Manager shows.
+2. `draw()` and `press()` in `user/progman.c`: windows inside of a window. The window server
+   knows nothing about them. They use the same `gui/frame.c`.
+3. `launch_file()` in `user/gui/launch.c`: how to tell whether a program has windows.
+4. `show_in_tree()` and `open_entry()` in `user/winfile.c`.
+
+**The idea to take away.** Neither program can do anything that the others can't. The Program
+Manager uses `posix_spawn()`, as `system()` does, and the File Manager uses `rename()`, as
+`mv` does. There is one kernel, and the shell and the windows are two ways to ask it for the
+same things.
+
+**Try it.** Add your own program to `user/files/progman.ini`. Or put a changed copy on the SD
+card, and the Program Manager uses that one, without building the kernel again. Then close the
+Program Manager: the text screen is still there, with everything as it was.
+
 ## What is still missing
 
-This is a useful part of POSIX, not all of it. The larger gaps:
+The windows have no sound, no way to change colors or fonts, and you can't drag files from one
+to another, for example. All of that is left for you.
+
+For the rest of the system, this is a useful part of POSIX, not all of it. The larger gaps:
 
 | Missing | What it means |
 |---|---|
 | Stopping and continuing processes | Ctrl-Z, `fg` and `bg` |
 | Users and permissions | Everyone may do everything |
-| `poll`, `select`, sockets | Programs that use them build, but these calls fail |
-| Memory shared between processes | `mmap` only gives a process memory of its own |
+| `select`, and sockets to other computers | Programs that use them build, but these calls fail |
 | File times and inode numbers | `stat` reports 0 for them |
 | Terminal settings (`termios`) | No full-screen programs, such as editors |
 | A clock | Time starts at 0 when the Pi is turned on |

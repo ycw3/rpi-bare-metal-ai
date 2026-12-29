@@ -38,14 +38,23 @@ struct file_operations {
     // Moves to this position. It may be past the end. In a directory, it is a number of
     // entries.
     int (*seek)(struct file *file, uint32_t position);
+    // What can be done without having to wait: POLLIN, POLLOUT and so on. Missing means
+    // that it never has to wait.
+    int (*poll)(struct file *file);
     // Reads the next entry. Returns 1, or 0 if there are no more.
     int (*read_directory)(struct file *file, struct directory_entry *entry);
+    // Returns the page of memory that holds this part of the file, so that programs can
+    // use it directly, or NULL if there is no such part.
+    void *(*page)(struct file *file, uint32_t number);
     // Cuts off the end of the file, or adds zeros.
     int (*resize)(struct file *file, uint32_t size);
     // Makes sure that everything written so far survives turning off the power.
     int (*sync)(struct file *file);
+    // What is particular to this kind of file. argument usually is an address in the
+    // program. See ioctl().
+    int (*control)(struct file *file, unsigned request, uintptr_t argument);
     void (*close)(struct file *file);
-    bool is_terminal; // someone is typing, and reading what is written
+    bool is_uncached; // its pages are read by a device, which can't see the CPU's cache
 };
 
 struct file {

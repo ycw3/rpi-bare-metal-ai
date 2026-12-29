@@ -8,225 +8,23 @@ Usage: boot_test.py <build directory> <QEMU command line>
 """
 
 import concurrent.futures
-import json
 import os
 import re
-import select
-import socket
 import subprocess
 import sys
 import tempfile
 import time
 
-TIMEOUT_SECONDS = 10
+from machine import PROMPT, TIMEOUT_SECONDS, Machine, load_font
+
 DISPLAY_SIZES = [(640, 480), (1280, 720), (1920, 1080)]
-CURSOR = "\u2588"
-PROMPT = "/$ "
-
-# What QEMU calls the keys, where that is not just the character.
-PLAIN_KEYS = {
-    "\r": "ret", "\t": "tab", "\x7f": "backspace", " ": "spc", "-": "minus",
-    "=": "equal", "[": "bracket_left", "]": "bracket_right", "\\": "backslash",
-    ";": "semicolon", "'": "apostrophe", "`": "grave_accent", ",": "comma", ".": "dot",
-    "/": "slash", "\N{UPWARDS WHITE ARROW FROM BAR}": "caps_lock",
-}  # fmt: skip
-SHIFTED_KEYS = {
-    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8",
-    "(": "9", ")": "0", "_": "minus", "+": "equal", "{": "bracket_left",
-    "}": "bracket_right", "|": "backslash", ":": "semicolon", '"': "apostrophe",
-    "~": "grave_accent", "<": "comma", ">": "dot", "?": "slash",
-}  # fmt: skip
-
-
-def load_font():
-    """Returns {tuple of 16 row bytes: character}, plus the blank cursor."""
-    path = os.path.join(os.path.dirname(__file__), "../kernel/font.c")
-    with open(path) as file:
-        rows = re.findall(r"0x([0-9a-f]{2}),", file.read())
-    values = [int(value, 16) for value in rows]
-    glyphs = {
-        tuple(values[i : i + 16]): chr(ord(" ") + i // 16)
-        for i in range(0, len(values), 16)
-    }
-    glyphs[(0xFF,) * 16] = CURSOR
-    return glyphs
-
-
-class Machine:
-    def __init__(self, name, command, width=1280, height=720, card=None, usb=()):
-        """card is an SD card image, which the kernel may change. usb is a list of
-        devices, as QEMU's -device option describes them."""
-        self.name = name
-        self.width, self.height = width, height
-        self.scale = max(1, height // 540)
-        self.columns = width // (8 * self.scale)
-        self.rows = height // (16 * self.scale)
-        self.directory = tempfile.TemporaryDirectory()
-        self.screenshot_path = os.path.join(self.directory.name, "screen.ppm")
-        self.output = bytearray()
-        self.position = 0  # how much of it the test has dealt with
-
-        socket_path = os.path.join(self.directory.name, "qmp")
-        self.process = subprocess.Popen(
-            command
-            + ["-display", "none", "-qmp", f"unix:{socket_path},server=on,wait=off"]
-            + ["-global", f"bcm2835-fb.xres={width}"]
-            + ["-global", f"bcm2835-fb.yres={height}"]
-            + (["-drive", f"file={card},if=sd,format=raw"] if card else [])
-            + [argument for device in usb for argument in ("-device", device)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-        )
-        self.control = self.connect(socket_path)
-        self.control.readline()  # greeting
-        self.command("qmp_capabilities")
-
-    def connect(self, path):
-        deadline = time.monotonic() + TIMEOUT_SECONDS
-        while True:
-            connection = socket.socket(socket.AF_UNIX)
-            try:
-                connection.connect(path)
-                return connection.makefile("rw")
-            except OSError:
-                connection.close()
-                if time.monotonic() > deadline or self.process.poll() is not None:
-                    self.stop()
-                    sys.exit("FAIL: could not connect to QEMU")
-                time.sleep(0.02)
-
-    def command(self, name, **arguments):
-        self.control.write(json.dumps({"execute": name, "arguments": arguments}))
-        self.control.flush()
-        while True:  # skip events until the reply
-            reply = json.loads(self.control.readline())
-            if "error" in reply:
-                sys.exit(f"FAIL: {name}: {reply['error']}")
-            if "return" in reply:
-                return
-
-    def type(self, text):
-        self.process.stdin.write(text.encode())
-        self.process.stdin.flush()
-
-    def press(self, text, hold_ms=30):
-        """Type on the USB keyboard. A few characters stand for special keys."""
-        for c in text:
-            if c in SHIFTED_KEYS:
-                keys = ["shift", SHIFTED_KEYS[c]]
-            elif c.isupper():
-                keys = ["shift", c.lower()]
-            elif "\x01" <= c <= "\x1a" and c not in "\t\r":
-                keys = ["ctrl", chr(ord(c) + 0x60)]
-            else:
-                keys = [PLAIN_KEYS.get(c, c)]
-            self.command(
-                "send-key",
-                keys=[{"type": "qcode", "data": key} for key in keys],
-                **{"hold-time": hold_ms},
-            )
-            time.sleep(hold_ms / 1000 + 0.025)  # QEMU's keyboard has only a small buffer
-
-    def wait_for(self, expected):
-        """Read serial output until `expected`, a string or a compiled regular
-        expression, appears after the end of what the last call found. Returns the
-        regular expression's match."""
-        if isinstance(expected, str):
-            expected = re.compile(re.escape(expected))
-        pattern = re.compile(expected.pattern.encode())
-        deadline = time.monotonic() + TIMEOUT_SECONDS
-        stdout = self.process.stdout
-        while not (match := pattern.search(self.output, self.position)):
-            remaining = deadline - time.monotonic()
-            ready = remaining > 0 and select.select([stdout], [], [], remaining)[0]
-            data = os.read(stdout.fileno(), 4096) if ready else b""
-            if not data:
-                reason = "QEMU exited" if ready else "timed out"
-                sys.exit(
-                    f"FAIL: {self.name}: {reason} waiting for {expected.pattern!r}. Output so far:\n"
-                    + self.output.decode(errors="replace")
-                )
-            self.output += data
-        self.position = match.end()
-        return match
-
-    def expected_screen(self):
-        """What a terminal of this size would show after the serial output."""
-        lines = []
-        for line in self.output.decode().split("\r\n"):
-            chunks = range(0, max(len(line), 1), self.columns)
-            lines += [line[i : i + self.columns] for i in chunks]
-        lines[-1] += CURSOR
-        return lines[-self.rows :]
-
-    def read_screen(self, font):
-        self.command("screendump", filename=self.screenshot_path)
-        with open(self.screenshot_path, "rb") as file:
-            assert file.readline() == b"P6\n"
-            size = file.readline().split()
-            assert file.readline() == b"255\n"
-            data = file.read()
-        assert size == [b"%d" % self.width, b"%d" % self.height], size
-
-        stride, scale = self.width * 3, self.scale
-        lines = []
-        for row in range(self.rows):
-            glyph_rows = [[] for _ in range(self.columns)]
-            for y in range(16):
-                top = (row * 16 + y) * scale * stride
-                # Every pixel of an enlarged font pixel should be the same, so
-                # comparing the first and last ones catches scaling mistakes.
-                first = data[top : top + stride : 3 * scale]
-                bottom = top + (scale - 1) * stride
-                last = data[bottom + 3 * (scale - 1) : bottom + stride : 3 * scale]
-                if first != last:
-                    return ["(the pixels of an enlarged letter are uneven)"]
-                for column in range(self.columns):
-                    bits = first[column * 8 : column * 8 + 8]
-                    value = sum((bit > 127) << (7 - i) for i, bit in enumerate(bits))
-                    glyph_rows[column].append(value)
-            text = "".join(font.get(tuple(glyph), "\ufffd") for glyph in glyph_rows)
-            lines.append(text.rstrip())
-        while lines and not lines[-1]:
-            lines.pop()
-        return lines
-
-    def check_screen(self, font, what):
-        # The serial port gets each character first, so the screen may be a
-        # moment behind.
-        expected = [line.rstrip() for line in self.expected_screen()]
-        deadline = time.monotonic() + TIMEOUT_SECONDS
-        while (actual := self.read_screen(font)) != expected:
-            if time.monotonic() > deadline:
-                sys.exit(
-                    f"FAIL: {self.name}: {what}: the screen should show:\n"
-                    + "\n".join(expected)
-                    + "\n\nbut it shows:\n"
-                    + "\n".join(actual)
-                )
-        self.passed(what)
-
-    def passed(self, what):
-        print(f"ok: {self.name}: {what}\n", end="")  # in one go, for the threads
-
-    def stop(self):
-        self.process.kill()
-        self.process.wait()
-        self.directory.cleanup()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        self.stop()
 
 
 def test_display(machine, font):
-    size = f"{machine.width}x{machine.height} pixels"
     machine.wait_for("rpi-bare-metal-ai\r\n")
     machine.wait_for("cpu id  0x410fb767\r\n")  # ARM1176JZF-S r0p7
     machine.wait_for("kernel  0x00008000 - ")
-    machine.wait_for(f"screen  {size}, {machine.columns}x{machine.rows} characters")
+    machine.wait_for(f"screen  {machine.columns}x{machine.rows} characters\r\n")
     machine.wait_for(re.compile(r"mmu     on, \d+ pages available\r\n"))
     machine.wait_for(PROMPT)
     machine.check_screen(font, "boot messages")
@@ -254,7 +52,7 @@ SHELL = [
     ("echo $?", "127\n"),
     ("cat /nosuch", "cat: /nosuch: No such file or directory\n"),
     ("echo $? ; echo $?", "1\n0\n"),
-    ("ls /", "dev/\nsd/\nbin/\ntmp/\nwelcome.txt\n"),
+    ("ls /", "dev/\nsd/\nbin/\ntmp/\nprogman.ini\nwelcome.txt\n"),
     ("echo one > /tmp/a; echo two >> /tmp/a; cat /tmp/a", "one\ntwo\n"),
     ("wc < /tmp/a", "      2       2       8\n"),
     ("echo three > /tmp/a; cat < /tmp/a | cat | cat", "three\n"),
@@ -262,6 +60,8 @@ SHELL = [
      "cat: /nosuch: No such file or directory\n      0       0       0\n"),
     ("echo echo from a script > /tmp/s; sh /tmp/s", "from a script\n"),
     ("sh -c 'echo $?; exit 7'; echo $?", "0\n7\n"),
+    # A script doesn't wait for what runs in the background.
+    ("sh -c 'sleep 1000 & echo a; echo b' > /tmp/c; grep b < /tmp/c; rm /tmp/c", "b\n"),
     ("cd /tmp; ls; cd ..", "a\ns\n"),
     ("cd /nosuch", "cd: /nosuch: No such file or directory\n"),
     ("ls |", "sh: a command is missing\n"),
@@ -306,6 +106,12 @@ def run_checks(machine, command):
 def test_signals(machine, font):
     machine.wait_for(PROMPT)
     run_checks(machine, "signaltest")
+
+
+def test_working_together(machine, font):
+    machine.wait_for(PROMPT)
+    run_checks(machine, "ipctest")
+    run_checks(machine, "ipctest")
 
 
 def test_threads(machine, font):
@@ -497,7 +303,7 @@ def test_card(new_machine, build):
 def test_files(machine, font):
     machine.wait_for(PROMPT)
     run_command(machine, "files", """\
-/ contains: dev/ sd/ bin/ tmp/ welcome.txt
+/ contains: dev/ sd/ bin/ tmp/ progman.ini welcome.txt
 /welcome.txt: Welcome! This file was built into the kernel.
 /missing.txt: No such file or directory
 /tmp/demo/notes.txt: Hello, file!
@@ -536,6 +342,68 @@ def test_keyboard(machine, font):
     machine.passed("Ctrl-C")
 
 
+def test_picture(machine, font):
+    machine.wait_for(PROMPT)
+    machine.type("picture\r")
+    machine.wait_for("Press any key.\r\n")
+    for x, y, color in [
+        (30, 30, "000000"), (630, 470, "008080"), (246, 30, "FF0000"),  # colors
+        (21, 60, "FFFFFF"), (418, 288, "808080"), (100, 200, "C0C0C0"),  # edges
+        (315, 211, "C0C0C0"), (404, 241, "00FF00"), (406, 241, "C0C0C0"),  # clipping
+    ]:  # fmt: skip
+        machine.wait_for_pixel(x, y, color)
+    machine.passed("drawing on the screen")
+
+    machine.press("x")
+    machine.wait_for(PROMPT)
+    machine.check_screen(font, "the text comes back")
+    run_command(machine, "ls /dev", "console\nnull\ninput\nscreen\n")
+
+    # A crash of the kernel is more important than the picture.
+    machine.type("picture &\r")
+    machine.wait_for("Press any key.\r\n")
+    machine.wait_for_pixel(630, 470, "008080")
+    machine.type("picture; crash kernel 2\r")
+    machine.wait_for("/dev/screen: Resource busy\r\n")  # it has only one user at a time
+    machine.wait_for(re.compile(r"make where ADDR=0x000\w{5}\r\n"))
+    machine.check_screen(font, "a crash while a program has the screen")
+
+
+def test_mouse(machine, font):
+    machine.wait_for(re.compile(r"usb     keyboard connected"))
+    machine.wait_for(re.compile(r"usb     mouse connected \(\w+:\w+, \w+ speed\)\r\n"))
+    machine.wait_for(PROMPT)
+    machine.type("events\r")
+    machine.wait_for("Press Escape to stop.\r\n")
+
+    # Large movements arrive in several pieces.
+    machine.move_mouse(300, -20)
+    machine.wait_for("mouse at 300,-20\r\n")
+    machine.press_mouse("left")
+    machine.wait_for("mouse at 300,-20 left\r\n")
+    machine.move_mouse(-5, 40)
+    machine.wait_for("mouse at 295,20 left\r\n")
+    machine.release_mouse("left")
+    machine.wait_for("mouse at 295,20\r\n")
+    machine.press_mouse("right")
+    machine.wait_for("mouse at 295,20 right\r\n")
+    machine.release_mouse("right")
+    machine.press_mouse("wheel-down")
+    machine.wait_for("wheel 1\r\n")
+    machine.release_mouse("wheel-down")
+
+    # Keys go to the program too, not to the terminal.
+    machine.press("A")
+    machine.wait_for(re.compile(
+        r"key e1 down\r\nkey 04 down 'A'\r\nkey (04|e1) up\r\nkey (04|e1) up\r\n"
+    ))
+    machine.press("\x1b")
+    machine.wait_for("key 29 down\r\n" + PROMPT)
+    machine.press("echo back\r")
+    machine.wait_for("echo back\r\nback\r\n" + PROMPT)
+    machine.passed("events")
+
+
 def test_plugging(machine, font):
     machine.wait_for("usb     nothing is plugged in\r\n")
     machine.wait_for(PROMPT)
@@ -562,6 +430,17 @@ def test_plugging(machine, font):
     machine.wait_for(re.compile(r" 2 +0 +2 +1 \w+ +usb\r\n"))
     machine.wait_for(PROMPT)
     machine.passed("behind a hub")
+
+    # A second device, while the first one keeps working.
+    machine.command("device_add", driver="usb-mouse", id="mouse", port="1.5", usb_version=1)
+    machine.wait_for("[kernel] usb     mouse connected")
+    machine.press("echo both\r")
+    machine.wait_for("echo both\r\nboth\r\n" + PROMPT)
+    machine.command("device_del", id="mouse")
+    machine.wait_for("[kernel] usb     mouse disconnected")
+    machine.press("echo one\r")
+    machine.wait_for("echo one\r\none\r\n" + PROMPT)
+    machine.passed("two devices")
 
     # The process that watches for changes can't be stopped.
     run_command(machine, "kill 2", "")
@@ -634,12 +513,17 @@ def main():
         tests.append(pool.submit(run, test_files, "files"))
         tests.append(pool.submit(run, test_signals, "signals"))
         tests.append(pool.submit(run, test_threads, "threads"))
+        tests.append(pool.submit(run, test_working_together, "processes that work together"))
         tests.append(pool.submit(run, test_fuzz, "fuzz"))
         tests.append(pool.submit(run, test_plugging, "plugging in"))
         tests += [
             pool.submit(run, test_keyboard, name, 1280, 720, None, devices)
             for name, devices in USB_SETUPS.items()
         ]
+        devices = ["usb-hub,port=1", "usb-kbd,port=1.1,usb_version=1",
+                   "usb-mouse,port=1.2,usb_version=1"]
+        tests.append(pool.submit(run, test_mouse, "mouse", 1280, 720, None, devices))
+        tests.append(pool.submit(run, test_picture, "picture", 640, 480, None, devices))
         tests.append(pool.submit(test_with_card, new_machine, build, font))
         tests.append(pool.submit(test_card, new_machine, build))
         for test in tests:

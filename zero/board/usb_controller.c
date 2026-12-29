@@ -5,8 +5,8 @@
 // much to transfer, and which device to talk to, and does the rest by itself.
 //
 // Everything here runs at "full speed" (12 Mbit/s) or "low speed" (1.5 Mbit/s), never at
-// "high speed" (480 Mbit/s). That is plenty for a keyboard, and it avoids the hardest
-// part of USB: at high speed, talking to a slow device behind a hub takes a special
+// "high speed" (480 Mbit/s). That is plenty for a keyboard or mouse, and it avoids the
+// hardest part of USB: at high speed, talking to a slow device behind a hub takes a special
 // protocol with tight timing.
 
 #include "arch/cache.h"
@@ -91,7 +91,7 @@
 #define LABEL_SETUP  3u
 
 #define CONTROL_CHANNEL 0
-#define POLL_CHANNEL    1
+#define POLL_CHANNEL(poll) (1 + (poll)) // there are 8 channels in total
 
 #define TIMEOUT_US 1000000
 
@@ -324,7 +324,7 @@ int usb_control(const struct usb_device *device, uint8_t type, uint8_t request,
 
 // Polling
 
-static struct {
+static struct poll {
     bool active;  // there is a device to ask
     bool started; // a question is on its way
     int waiting;  // for how many calls
@@ -332,52 +332,58 @@ static struct {
     uint8_t endpoint;
     size_t packet_size;
     uint32_t label; // of the next packet
-} poll;
+} polls[USB_POLLS];
 
-static uint8_t poll_buffer[USB_MAX_REPORT] __attribute__((aligned(CACHE_LINE)));
+static uint8_t poll_buffers[USB_POLLS][USB_MAX_REPORT] __attribute__((aligned(CACHE_LINE)));
 
 #define POLL_TIMEOUT 20 // calls
 
-static void ask(void)
+static void ask(unsigned number)
 {
-    start_channel(POLL_CHANNEL, &poll.device,
-                  TARGET_IN | TARGET_POLLED | (uint32_t)poll.endpoint << 11, poll.packet_size,
-                  poll.label, poll_buffer, poll.packet_size);
-    poll.started = true;
-    poll.waiting = 0;
+    struct poll *poll = &polls[number];
+    start_channel(POLL_CHANNEL(number), &poll->device,
+                  TARGET_IN | TARGET_POLLED | (uint32_t)poll->endpoint << 11,
+                  poll->packet_size, poll->label, poll_buffers[number], poll->packet_size);
+    poll->started = true;
+    poll->waiting = 0;
 }
 
-void usb_poll_start(const struct usb_device *device, uint8_t endpoint, size_t packet_size)
+void usb_poll_start(unsigned number, const struct usb_device *device, uint8_t endpoint,
+                    size_t packet_size)
 {
-    poll.device = *device;
-    poll.endpoint = endpoint;
-    poll.packet_size = packet_size < USB_MAX_REPORT ? packet_size : USB_MAX_REPORT;
-    poll.label = LABEL_DATA_0;
-    poll.started = false;
-    poll.active = true; // last, because usb_poll() may interrupt this at any time
+    polls[number] = (struct poll){
+        .device = *device,
+        .endpoint = endpoint,
+        .packet_size = packet_size < USB_MAX_REPORT ? packet_size : USB_MAX_REPORT,
+        .label = LABEL_DATA_0,
+        .active = true,
+    };
 }
 
-void usb_poll_stop(void)
+void usb_poll_stop(unsigned number)
 {
-    poll.active = false;
-    stop_channel(POLL_CHANNEL);
+    if (polls[number].active)
+        stop_channel(POLL_CHANNEL(number));
+    polls[number].active = false;
 }
 
-int usb_poll(uint8_t report[USB_MAX_REPORT])
+int usb_poll(unsigned number, uint8_t report[USB_MAX_REPORT])
 {
-    if (!poll.active)
+    struct poll *poll = &polls[number];
+    unsigned channel = POLL_CHANNEL(number);
+    if (!poll->active)
         return -EAGAIN;
-    if (!poll.started) {
-        ask();
+    if (!poll->started) {
+        ask(number);
         return -EAGAIN;
     }
 
-    uint32_t events = mmio_read(CHANNEL_EVENTS(POLL_CHANNEL));
+    uint32_t events = mmio_read(CHANNEL_EVENTS(channel));
     if (!(events & EVENT_HALTED)) {
-        if (++poll.waiting < POLL_TIMEOUT)
+        if (++poll->waiting < POLL_TIMEOUT)
             return -EAGAIN;
-        stop_channel(POLL_CHANNEL);
-        ask();
+        stop_channel(channel);
+        ask(number);
         return -ETIMEDOUT;
     }
 
@@ -385,14 +391,14 @@ int usb_poll(uint8_t report[USB_MAX_REPORT])
     // that the question was meant for. That's normal now and then.
     int result = events & EVENT_ERRORS ? -EIO : events & EVENT_NOTHING ? 0 : -EAGAIN;
     if (events & EVENT_WRONG_LABEL)
-        poll.label = poll.label == LABEL_DATA_0 ? LABEL_DATA_1 : LABEL_DATA_0;
+        poll->label = poll->label == LABEL_DATA_0 ? LABEL_DATA_1 : LABEL_DATA_0;
     if (events & EVENT_DONE) {
-        uint32_t size = mmio_read(CHANNEL_SIZE(POLL_CHANNEL));
-        poll.label = size >> 29 & 3; // the controller has already moved on to the next
-        cache_flush(poll_buffer, sizeof poll_buffer);
-        result = poll.packet_size - (size & 0x7FFFF);
-        memcpy(report, poll_buffer, result);
+        uint32_t size = mmio_read(CHANNEL_SIZE(channel));
+        poll->label = size >> 29 & 3; // the controller has already moved on to the next
+        cache_flush(poll_buffers[number], USB_MAX_REPORT);
+        result = poll->packet_size - (size & 0x7FFFF);
+        memcpy(report, poll_buffers[number], result);
     }
-    ask();
+    ask(number);
     return result;
 }

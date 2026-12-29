@@ -3,7 +3,6 @@
 #include "arch/trap.h"
 #include "file.h"
 #include "hal.h"
-#include "keyboard.h"
 #include "kprintf.h"
 #include "pages.h"
 #include "panic.h"
@@ -30,7 +29,7 @@ static void tick(void)
         led_set(ticks / TICKS_PER_BLINK % 2);
     threads_tick();
     processes_tick();
-    keyboard_tick();
+    usb_tick();
 }
 
 void kernel_main(void)
@@ -39,8 +38,7 @@ void kernel_main(void)
     serial_init();
     led_init();
 
-    struct screen_info screen;
-    bool have_screen = screen_init(&screen);
+    bool have_screen = screen_init();
 
     kprintf("\nrpi-bare-metal-ai\n");
     kprintf("  board   %s\n", board_name);
@@ -48,9 +46,10 @@ void kernel_main(void)
     kprintf("  kernel  %p - %p (%u bytes)\n", (void *)__kernel_start,
             (void *)__kernel_end, (unsigned)(__kernel_end - __kernel_start));
     kprintf("  stack   %p - %p\n", (void *)__stack_bottom, (void *)__stack_top);
+    unsigned columns, rows;
+    screen_get_size(&columns, &rows);
     if (have_screen)
-        kprintf("  screen  %ux%u pixels, %ux%u characters\n", screen.width,
-                screen.height, screen.columns, screen.rows);
+        kprintf("  screen  %ux%u characters\n", columns, rows);
     else
         kprintf("  screen  not available\n");
 

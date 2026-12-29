@@ -492,8 +492,8 @@ static void test_bad_arguments(void)
     int count = 0;
     while (count < 100 && open("/dev/null", O_RDONLY) >= 0)
         count++;
-    CHECK(count == 13 && errno == EMFILE); // 16, minus input, output and error output
-    for (fd = 3; fd < 16; fd++)
+    CHECK(count == 29 && errno == EMFILE); // 32, minus input, output and error output
+    for (fd = 3; fd < 32; fd++)
         close(fd);
 }
 

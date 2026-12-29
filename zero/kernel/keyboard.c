@@ -7,21 +7,14 @@
 
 #include "keyboard.h"
 
-#include "kerrno.h"
+#include "input.h"
 #include "kstring.h"
-#include "tty.h"
 
-#define REPORT_SIZE 8
-#define FIRST_KEY   2
-
-#define MODIFIER_CTRL  0x11 // left or right
-#define MODIFIER_SHIFT 0x22
+#define FIRST_KEY 2
 
 #define KEY_A           0x04
 #define KEY_Z           0x1D
-#define KEY_ENTER       0x28
 #define KEY_CAPS_LOCK   0x39
-#define KEY_NUM_ENTER   0x58
 #define TOO_MANY_KEYS   0x01 // sent in place of every key
 
 #define LIGHT_CAPS_LOCK (1u << 1)
@@ -45,19 +38,8 @@ _Static_assert(KEY_A + sizeof plain - 1 == 0x64, "the layout has the wrong lengt
 #define REPEAT_DELAY    40
 #define REPEAT_INTERVAL 3
 
-static struct usb_device keyboard;
-static uint8_t keyboard_interface;
-static volatile bool connected;
-static volatile int errors; // in a row
-#define MAX_ERRORS    25    // a quarter of a second
-#define TIMEOUT_COUNT 10    // a timeout takes longer than other errors, so it counts for more
-
-static uint8_t last_report[REPORT_SIZE];
-static uint8_t held_key; // the one that is repeating, or 0
-static int repeat_in;    // ticks
-
+// All keyboards share this one.
 static volatile bool caps_lock;
-static bool caps_lock_light;
 
 static char character_for(uint8_t key, uint8_t modifiers)
 {
@@ -76,98 +58,72 @@ static char character_for(uint8_t key, uint8_t modifiers)
     return c;
 }
 
-static void type(uint8_t key, uint8_t modifiers)
+static void send(uint8_t key, uint8_t modifiers, bool is_down)
 {
-    char c = character_for(key, modifiers);
-    if (c)
-        tty_key_typed(c);
+    input_key(key, modifiers, character_for(key, modifiers), is_down);
 }
 
-static bool is_down(const uint8_t *report, uint8_t key)
+static bool contains(const uint8_t *report, uint8_t key)
 {
-    for (int i = FIRST_KEY; i < REPORT_SIZE; i++) {
+    for (int i = FIRST_KEY; i < KEYBOARD_REPORT_SIZE; i++) {
         if (report[i] == key)
             return true;
     }
     return false;
 }
 
-static void handle_report(const uint8_t *report)
+void keyboard_report(struct keyboard *keyboard, const uint8_t *report)
 {
+    const uint8_t *last = keyboard->last_report;
+    uint8_t modifiers = report[0];
     if (report[FIRST_KEY] == TOO_MANY_KEYS)
         return;
 
-    for (int i = FIRST_KEY; i < REPORT_SIZE; i++) {
+    // Shift, Ctrl and so on are keys too, but the report has only one bit for each.
+    for (int bit = 0; bit < 8; bit++) {
+        if ((modifiers ^ last[0]) & 1u << bit)
+            send(KEY_FIRST_MODIFIER + bit, modifiers, modifiers & 1u << bit);
+    }
+    for (int i = FIRST_KEY; i < KEYBOARD_REPORT_SIZE; i++) {
+        if (last[i] && !contains(report, last[i]))
+            send(last[i], modifiers, false);
+    }
+    for (int i = FIRST_KEY; i < KEYBOARD_REPORT_SIZE; i++) {
         uint8_t key = report[i];
-        if (key == 0 || is_down(last_report, key))
+        if (key == 0 || contains(last, key))
             continue;
-        if (key == KEY_CAPS_LOCK) {
+        if (key == KEY_CAPS_LOCK)
             caps_lock = !caps_lock;
-            continue;
-        }
-        type(key, report[0]);
-        held_key = key;
-        repeat_in = REPEAT_DELAY;
+        send(key, modifiers, true);
+        keyboard->held_key = key == KEY_CAPS_LOCK ? 0 : key;
+        keyboard->repeat_in = REPEAT_DELAY;
     }
-    if (held_key && !is_down(report, held_key))
-        held_key = 0;
-    memcpy(last_report, report, REPORT_SIZE);
+    if (keyboard->held_key && !contains(report, keyboard->held_key))
+        keyboard->held_key = 0;
+    memcpy(keyboard->last_report, report, KEYBOARD_REPORT_SIZE);
 }
 
-void keyboard_tick(void)
+void keyboard_tick(struct keyboard *keyboard)
 {
-    if (!connected)
+    if (keyboard->held_key && --keyboard->repeat_in <= 0) {
+        send(keyboard->held_key, keyboard->last_report[0], true);
+        keyboard->repeat_in = REPEAT_INTERVAL;
+    }
+}
+
+void keyboard_release_all(struct keyboard *keyboard)
+{
+    static const uint8_t nothing[KEYBOARD_REPORT_SIZE];
+    keyboard_report(keyboard, nothing);
+}
+
+void keyboard_update_lights(struct keyboard *keyboard, const struct usb_device *device,
+                            uint8_t interface)
+{
+    if (caps_lock == keyboard->caps_lock_light)
         return;
-
-    uint8_t report[USB_MAX_REPORT] = { 0 };
-    int size = usb_poll(report);
-    if (size == -EAGAIN) {
-        // no answer yet
-    } else if (size < 0) {
-        errors += size == -ETIMEDOUT ? TIMEOUT_COUNT : 1;
-        held_key = 0; // or it would repeat forever if the keyboard is gone
-    } else {
-        errors = 0;
-        if (size > FIRST_KEY)
-            handle_report(report);
-    }
-
-    if (held_key && --repeat_in <= 0) {
-        type(held_key, last_report[0]);
-        repeat_in = REPEAT_INTERVAL;
-    }
-}
-
-bool keyboard_is_connected(void)
-{
-    return connected && errors < MAX_ERRORS;
-}
-
-void keyboard_connect(const struct usb_device *device, uint8_t interface, uint8_t endpoint,
-                      size_t packet_size)
-{
-    keyboard = *device;
-    keyboard_interface = interface;
-    memset(last_report, 0, sizeof last_report);
-    held_key = 0;
-    errors = 0;
-    caps_lock = caps_lock_light = false;
-    usb_poll_start(device, endpoint, packet_size);
-    connected = true;
-}
-
-void keyboard_disconnect(void)
-{
-    connected = false;
-    usb_poll_stop();
-}
-
-void keyboard_update_lights(void)
-{
-    if (!connected || caps_lock == caps_lock_light)
-        return;
-    caps_lock_light = caps_lock;
-    uint8_t lights = caps_lock_light ? LIGHT_CAPS_LOCK : 0;
+    keyboard->caps_lock_light = caps_lock;
+    uint8_t lights = caps_lock ? LIGHT_CAPS_LOCK : 0;
     // Set_Report, for the output report. If it fails, the light is wrong. Too bad.
-    usb_control(&keyboard, 0x21, 0x09, 0x0200, keyboard_interface, &lights, 1);
+    usb_control(device, 0x21, 0x09, 0x0200, interface, &lights, 1);
 }

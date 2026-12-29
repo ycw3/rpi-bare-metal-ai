@@ -9,9 +9,8 @@
 #include "pages.h"
 #include "pipe.h"
 #include "process.h"
-#include "screen.h"
+#include "socket.h"
 #include "system_calls.h"
-#include "tty.h"
 #include "user_memory.h"
 
 struct file *get_file(int fd)
@@ -42,13 +41,16 @@ static void set_close_on_exec(int fd, bool close)
 // program can give the buffer back to the kernel, or close the file. So these two use a
 // page of our own instead of the program's buffer, and count as one more user of the file.
 
-static int read_and_wait(struct file *file, uintptr_t buffer, size_t size)
+// The flags are for sockets.
+
+static int read_and_wait(struct file *file, uintptr_t buffer, size_t size, int flags)
 {
     void *page = page_alloc();
     if (!page)
         return -ENOMEM;
     file_share(file);
-    int result = file_read(file, page, size < PAGE_SIZE ? size : PAGE_SIZE);
+    size_t count = size < PAGE_SIZE ? size : PAGE_SIZE;
+    int result = flags ? socket_receive(file, page, count, flags) : file_read(file, page, count);
     if (result > 0 && copy_to_program(buffer, page, result) < 0)
         result = -EFAULT;
     file_close(file);
@@ -56,7 +58,7 @@ static int read_and_wait(struct file *file, uintptr_t buffer, size_t size)
     return result;
 }
 
-static int write_and_wait(struct file *file, uintptr_t buffer, size_t size)
+static int write_and_wait(struct file *file, uintptr_t buffer, size_t size, int flags)
 {
     void *page = page_alloc();
     if (!page)
@@ -69,7 +71,7 @@ static int write_and_wait(struct file *file, uintptr_t buffer, size_t size)
         count = size - done < PAGE_SIZE ? size - done : PAGE_SIZE;
         result = copy_from_program(page, buffer + done, count);
         if (!result)
-            result = file_write(file, page, count);
+            result = flags ? socket_send(file, page, count, flags) : file_write(file, page, count);
         if (result > 0)
             done += result;
     } while (result > 0 && (size_t)result == count && done < size);
@@ -86,7 +88,7 @@ int sys_read(int fd, uintptr_t buffer, size_t size)
     if (!user_can_access(buffer, size, true))
         return -EFAULT;
     return file->operations->seek ? file_read(file, (void *)buffer, size)
-                                  : read_and_wait(file, buffer, size);
+                                  : read_and_wait(file, buffer, size, 0);
 }
 
 int sys_write(int fd, uintptr_t buffer, size_t size)
@@ -97,7 +99,29 @@ int sys_write(int fd, uintptr_t buffer, size_t size)
     if (!user_can_access(buffer, size, false))
         return -EFAULT;
     return file->operations->seek ? file_write(file, (const void *)buffer, size)
-                                  : write_and_wait(file, buffer, size);
+                                  : write_and_wait(file, buffer, size, 0);
+}
+
+int sys_recvfrom(int fd, uintptr_t buffer, size_t size, int flags)
+{
+    struct file *file = get_file(fd);
+    if (!file || !socket_is_one(file))
+        return file ? -ENOTSOCK : -EBADF;
+    if (flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL))
+        return -EINVAL;
+    return user_can_access(buffer, size, true) ? read_and_wait(file, buffer, size, flags)
+                                               : -EFAULT;
+}
+
+int sys_sendto(int fd, uintptr_t buffer, size_t size, int flags)
+{
+    struct file *file = get_file(fd);
+    if (!file || !socket_is_one(file))
+        return file ? -ENOTSOCK : -EBADF;
+    if (flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL))
+        return -EINVAL;
+    return user_can_access(buffer, size, false) ? write_and_wait(file, buffer, size, flags)
+                                                : -EFAULT;
 }
 
 // Reads or writes several buffers, one after the other, until one of them is only done in
@@ -209,6 +233,18 @@ int sys_open(uintptr_t path_address, int flags)
     return fd;
 }
 
+int add_file(struct file *file, bool close_on_exec)
+{
+    int fd = find_free_fd(0);
+    if (fd < 0) {
+        file_close(file);
+        return fd;
+    }
+    current->files[fd] = file;
+    set_close_on_exec(fd, close_on_exec);
+    return fd;
+}
+
 int sys_close(int fd)
 {
     struct file *file = get_file(fd);
@@ -310,34 +346,15 @@ int sys_fcntl64(int fd, int command, int argument)
     }
 }
 
-// What is particular to one kind of file. For us, that is only the terminal. The C library
-// also uses this to find out whether something is a terminal.
+// What is particular to one kind of file. The C library also uses this to find out whether
+// something is a terminal: nothing else has a window size.
 int sys_ioctl(int fd, unsigned request, uintptr_t argument)
 {
     struct file *file = get_file(fd);
     if (!file)
         return -EBADF;
-    if (!file->operations->is_terminal)
-        return -ENOTTY;
-
-    int group = tty_get_foreground();
-    unsigned columns, rows;
-    screen_get_size(&columns, &rows); // both are 0 if there is no screen
-    struct window_size size = { .rows = rows, .columns = columns };
-
-    switch (request) {
-    case TIOCGWINSZ:
-        return copy_to_program(argument, &size, sizeof size);
-    case TIOCGPGRP:
-        return copy_to_program(argument, &group, sizeof group);
-    case TIOCSPGRP:
-        if (copy_from_program(&group, argument, sizeof group) < 0)
-            return -EFAULT;
-        tty_set_foreground(group);
-        return 0;
-    default:
-        return -EINVAL;
-    }
+    return file->operations->control ? file->operations->control(file, request, argument)
+                                     : -ENOTTY;
 }
 
 int sys_ftruncate64(int fd, int64_t size)
