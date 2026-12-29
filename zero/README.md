@@ -2,8 +2,8 @@
 
 A small Unix-like system: a shell, pipes, files in memory and on the SD card, and
 programs written in ordinary C, each in memory of its own. They use musl, a C library made
-for Linux, unchanged. It also has windows, in the style of 1992, and a C compiler, so you can
-write programs on the Pi itself. The system uses the HDMI screen, a USB keyboard and mouse,
+for Linux, unchanged. It also has windows, in the style of 1992, and a C compiler and Lua, so you
+can write programs on the Pi itself. The system uses the HDMI screen, a USB keyboard and mouse,
 and the serial port.
 
 - [STAGES.md](STAGES.md) explains how it was built, step by step, and what is missing.
@@ -52,8 +52,8 @@ You can type in the terminal, which is the serial port, or in the QEMU window, w
 a USB keyboard and mouse. Click in the window to give it the mouse. QEMU shows the keys that
 give it back in the window's title.
 
-QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`, and the
-C compiler. It keeps its contents from one run to the next, except that `make` replaces the
+QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`, the C
+compiler and Lua. It keeps its contents from one run to the next, except that `make` replaces the
 files that came from here when they have changed. Delete it to start over.
 
 ### Windows
@@ -75,6 +75,13 @@ all the time.
 
 ### Programs written on the Pi
 
+[Lua](https://www.lua.org/) is a small programming language that is easy to learn. `lua` alone
+lets you try things out, until you press Ctrl-D. To run a script:
+
+```bash
+lua /sd/queens.lua
+```
+
 The C compiler is [TinyCC](https://bellard.org/tcc/). It's on the SD card, with the C library
 and its headers. To compile a program and then run it:
 
@@ -88,9 +95,16 @@ tcc -o primes primes.c
 Notepad and the Terminal. If you put it in `/sd/bin`, its name becomes a command. What is
 only in memory, such as everything in `/tmp`, is gone when you turn off the Pi.
 
-Programs have 64 KB for their stack, so make large arrays `static`, or use `malloc()`. The
-library for programs with windows isn't on the card, so those still have to be compiled on your
-computer.
+The library for programs with windows isn't on the card, so those still have to be compiled on
+your computer.
+
+For something larger, compile Lua itself. This makes another copy of it in the same directory:
+
+```bash
+cd /sd/lua
+tcc @compile.txt
+./lua
+```
 
 ## Run on a real Zero W
 
@@ -152,7 +166,7 @@ screen /dev/cu.usbserial-0001 115200
 | `user/win/` | The window server, which puts the windows of all programs on the screen |
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
-| `third_party/` | FatFs, for the SD card's filesystem, musl, the C library for programs, and TinyCC, the C compiler that runs on the Pi |
+| `third_party/` | FatFs, for the SD card's filesystem, musl, the C library for programs, and TinyCC and Lua, which run on the Pi |
 | `docs/` | The code walkthrough: its four pages, what they share, and the script that builds them |
 | `tests/` | The tests: `boot_test.py` and `gui_test.py` run the system in QEMU, the others run on your computer |
 

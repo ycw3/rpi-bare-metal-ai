@@ -214,21 +214,49 @@ $(TCC)/alloca.o: $(TCC)/source.done Makefile
 $(TCC)/tcc.elf: $(TCC)/tcc.c.o $(GUI_LIBRARY) user/program.ld
 	$(LINK_PROGRAM)
 
-# What goes on the card: everything in user/card, and the compiler with what it needs to make
-# programs. That is the C library, its headers, and libtcc1.a, which is for things that the
-# CPU has no instruction for. We use libgcc for that one, because the C library was compiled
-# with GCC and needs it anyway, and only replace what doesn't fit.
+# Lua, a small programming language. We only compile the program that runs scripts, not luac.
+LUA        := $(BUILD)/lua
+LUA_SOURCE := third_party/lua/lua5.4_5.4.6.orig.tar.gz
+LUA_FLAGS  := -DLUA_USE_POSIX
+LUA_FILES  := lapi.c lauxlib.c lbaselib.c lcode.c lcorolib.c lctype.c ldblib.c ldebug.c ldo.c \
+              ldump.c lfunc.c lgc.c linit.c liolib.c llex.c lmathlib.c lmem.c loadlib.c \
+              lobject.c lopcodes.c loslib.c lparser.c lstate.c lstring.c lstrlib.c ltable.c \
+              ltablib.c ltm.c lua.c lundump.c lutf8lib.c lvm.c lzio.c
+
+$(LUA)/source.done: $(LUA_SOURCE)
+	@mkdir -p $(LUA)/source
+	@tar -xzf $(LUA_SOURCE) -C $(LUA)/source --strip-components 1
+	@touch $@
+
+$(LUA)/%.c.o: $(LUA)/source.done Makefile $(MUSL_LIBRARY)
+	$(CROSS)gcc $(USER_CFLAGS) $(LUA_FLAGS) -c $(LUA)/source/src/$*.c -o $@
+
+$(LUA)/lua.elf: $(LUA_FILES:%=$(LUA)/%.o) $(GUI_LIBRARY) user/program.ld
+	$(LINK_PROGRAM)
+
+# What goes on the card: everything in user/card, Lua, and the compiler with what it needs to
+# make programs. That is the C library, its headers, and libtcc1.a, which is for things that
+# the CPU has no instruction for. We use libgcc for that one, because the C library was
+# compiled with GCC and needs it anyway, and only replace what doesn't fit.
+#
+# Lua's source code is there too, as something to compile. The command is too long to type, so
+# most of it is in a file.
 #
 # As in the linker scripts, the tables for C++-style unwinding have to go. TinyCC can't link
 # them for programs that start at such a high address.
 COPY_LIBRARY := $(CROSS)objcopy --strip-debug --remove-section='.ARM.ex*' \
                 --remove-section='.rel.ARM.ex*'
 
-$(CARD_FILES).done: $(TCC)/tcc.elf $(TCC)/alloca.o $(TCC)/armflush.o $(wildcard user/card/*) Makefile
+$(CARD_FILES).done: $(TCC)/tcc.elf $(TCC)/alloca.o $(TCC)/armflush.o $(LUA)/lua.elf \
+                    $(wildcard user/card/*) Makefile
 	@echo "Collecting the files for the SD card in $(CARD_FILES)/"
-	@mkdir -p $(CARD_FILES)/bin $(CARD_FILES)/include $(CARD_FILES)/lib/tcc/include
+	@mkdir -p $(CARD_FILES)/bin $(CARD_FILES)/include $(CARD_FILES)/lib/tcc/include \
+		$(CARD_FILES)/lua
 	@cp $(wildcard user/card/*) $(CARD_FILES)/
 	@cp $(TCC)/tcc.elf $(CARD_FILES)/bin/tcc
+	@cp $(LUA)/lua.elf $(CARD_FILES)/bin/lua
+	@cp $(LUA_FILES:%=$(LUA)/source/src/%) $(LUA)/source/src/*.h $(CARD_FILES)/lua/
+	@echo "$(LUA_FLAGS) -o lua -lm $(LUA_FILES)" > $(CARD_FILES)/lua/compile.txt
 	@cp -R $(MUSL)/include/. $(CARD_FILES)/include/
 	@cp $(TCC)/source/include/*.h $(CARD_FILES)/lib/tcc/include/
 	@cp $(MUSL)/lib/lib*.a $(CARD_FILES)/lib/

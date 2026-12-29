@@ -143,8 +143,10 @@ struct window_size {
     uint16_t rows, columns, width, height;
 };
 
-#define CLOCK_REALTIME  0
-#define CLOCK_MONOTONIC 1
+#define CLOCK_REALTIME    0
+#define CLOCK_MONOTONIC   1
+#define CLOCK_PROCESS_CPU 2 // for how long this process has kept the CPU busy
+#define CLOCK_THREAD_CPU  3 // the same for this thread
 
 #define TIMER_ABSTIME 1 // sleep until this time, instead of for this long
 

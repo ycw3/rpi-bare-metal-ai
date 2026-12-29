@@ -509,6 +509,37 @@ compile TinyCC once more, it makes an exact copy of itself. Why?
 use simpler rules, which is what `initial_floats` in `arch/floats.S` does. QEMU does them all
 by itself, so it can't show whether that works.
 
+## Stage 22: Lua, and stacks that grow
+
+**What it adds.** `lua` runs programs in another language, Lua. It is written in C, and you can
+compile it on the Pi with the compiler from the last stage. For that to work well, a program's
+stack can now grow to 8 MB, and there are clocks for how long a program has kept the CPU busy.
+
+**Read it in this order**
+
+1. `user/card/queens.lua`: a program in Lua.
+2. `process_grow_stack()` in `kernel/process.c`: all that it takes to make a stack larger.
+3. `trap_handler()` in `kernel/trap.c`: who calls that, and when.
+4. `user_can_access()` in `kernel/user_memory.c`: the kernel uses the program's stack too, and
+   nobody would help it if something were missing there.
+5. `thread_count_time()` in `kernel/thread.c`: how to measure time without measuring all the time.
+6. `test_stack()` and `test_cpu_time()` in `user/posixtest.c`, and `tests/test.lua`.
+
+**The idea to take away.** Until now, a program that used an address with nothing behind it had
+made a mistake. Now it can also be a request. The kernel adds the page, and the CPU tries the
+same instruction again, so the program never notices. Larger systems do nearly everything this
+way: they only load the parts of a program that it really uses, for example.
+
+Before, every program got 64 KB of stack right away, and most used only a little of it. Now it
+starts with 4 KB, so programs can use much more and still need less memory.
+
+**Try it.** In `lua`, type `function f() return f() + 1 end`, and then `f()`. Lua reports an error.
+Do the same in C, with `tcc`. Which of the two notices, and how?
+
+**On the real Pi.** This only works if the CPU can repeat an instruction that failed halfway, for
+example one that stores ten registers. For that, the register with the address must still be
+as it was before. On some older ARM CPUs it isn't, but on this one it is.
+
 ## What is still missing
 
 The windows have no sound, no way to change colors or fonts, and you can't drag files from one
@@ -525,7 +556,6 @@ For the rest of the system, this is a useful part of POSIX, not all of it. The l
 | Terminal settings (`termios`) | No full-screen programs, such as editors |
 | A clock | Time starts at 0 when the Pi is turned on |
 | Hard and symbolic links | FAT doesn't have them either |
-| Stacks that grow | A program has 64 KB. One that puts a large array there is stopped |
 
 And one thing that isn't about POSIX: copying memory only when it's written to after a
 `fork`.

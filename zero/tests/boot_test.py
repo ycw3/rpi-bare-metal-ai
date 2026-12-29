@@ -331,13 +331,15 @@ COMPILER = [
 ]
 
 
-def test_compiler(new_machine, build):
-    def files_in(directory, prefix=""):
-        for parent, _, names in os.walk(directory):
-            for name in names:
-                path = os.path.join(parent, name)
-                yield f"{prefix}{os.path.relpath(path, directory)}={path}"
+def files_in(directory, prefix=""):
+    """All files in a directory, in the way that make_card wants to have them."""
+    for parent, _, names in os.walk(directory):
+        for name in names:
+            path = os.path.join(parent, name)
+            yield f"{prefix}{os.path.relpath(path, directory)}={path}"
 
+
+def test_compiler(new_machine, build):
     source = os.path.join(build, "tcc/source")
     items = [*files_in(os.path.join(build, "card")),
              *files_in(os.path.join(source, "include"), "source/include/"),
@@ -370,6 +372,38 @@ def test_compiler(new_machine, build):
         machine.passed("compiles programs")
         assert len(read("tcc2")) > 100000 and read("tcc2") == read("tcc3")
         machine.passed("compiles itself")
+
+
+def test_lua(new_machine, build):
+    with tempfile.TemporaryDirectory() as directory:
+        card = os.path.join(directory, "card.img")
+        items = [*files_in(os.path.join(build, "card")), "test.lua=tests/test.lua"]
+        subprocess.check_call([os.path.join(build, "make_card"), "create", card] + items)
+        with new_machine("Lua", card=card) as machine:
+            machine.wait_for(PROMPT)
+            machine.type("lua /sd/queens.lua 6\r")
+            machine.wait_for("\r\n. . Q . . .\r\n4 solutions, found in ")
+            machine.wait_for(PROMPT)
+            run_command(machine, "lua /sd/test.lua", "everything works\n", timeout=30)
+            machine.passed("scripts")
+
+            machine.type("lua\r")
+            machine.wait_for("Lua 5.4.6")
+            machine.wait_for("\r\n> ")
+            machine.type("6 * 7\r")
+            machine.wait_for("\r\n42\r\n> ")
+            machine.type("while true do end\r")
+            time.sleep(0.5)
+            machine.type("\x03")
+            machine.wait_for("interrupted!")
+            machine.wait_for("\r\n> ")
+            machine.type("\x04")
+            machine.wait_for(PROMPT)
+            machine.passed("typing commands")
+
+            run_command(machine, "cd /sd/lua; tcc @compile.txt; cd /", "", timeout=60)
+            run_command(machine, "/sd/lua/lua /sd/test.lua", "everything works\n", timeout=30)
+            machine.passed("compiled on the Pi")
 
 
 def test_files(machine, font):
@@ -600,6 +634,7 @@ def main():
         tests.append(pool.submit(test_with_card, new_machine, build, font))
         tests.append(pool.submit(test_card, new_machine, build))
         tests.append(pool.submit(test_compiler, new_machine, build))
+        tests.append(pool.submit(test_lua, new_machine, build))
         for test in tests:
             test.result()
     print("PASS: boot test")

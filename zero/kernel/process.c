@@ -123,18 +123,19 @@ static void arguments_finish(struct arguments *arguments, const struct elf_progr
 
 // Starting programs
 
-static bool map_user_stack(uint32_t *table, void *last_page)
+bool process_grow_stack(uintptr_t address)
 {
-    for (uintptr_t at = USER_END - USER_STACK_SIZE; at < ARGUMENTS_ADDRESS; at += PAGE_SIZE) {
-        void *page = page_alloc();
-        if (!page)
-            return false;
-        if (!mmu_map(table, at, page, MAP_READ | MAP_WRITE)) {
-            page_free(page);
-            return false;
-        }
+    if (address < USER_END - USER_STACK_SIZE || address >= USER_END
+        || mmu_page(current->page_table, address))
+        return false;
+    void *page = page_alloc();
+    if (!page)
+        return false;
+    if (!mmu_map(current->page_table, address, page, MAP_READ | MAP_WRITE)) {
+        page_free(page);
+        return false;
     }
-    return mmu_map(table, ARGUMENTS_ADDRESS, last_page, MAP_READ | MAP_WRITE);
+    return true;
 }
 
 // Loads a program into an empty table, and fills in the frame to start it with.
@@ -160,7 +161,8 @@ static int load_program(uint32_t *table, const char *path, struct arguments *arg
     file_close(file);
     if (!error && program.end > MAPPINGS_END)
         error = -ENOMEM;
-    if (!error && !map_user_stack(table, arguments->page))
+    // The stack starts with the page that the arguments are in.
+    if (!error && !mmu_map(table, ARGUMENTS_ADDRESS, arguments->page, MAP_READ | MAP_WRITE))
         error = -ENOMEM;
     if (error) {
         mmu_table_clear(table);
@@ -283,6 +285,7 @@ int process_fork(const struct trap_frame *frame, uint32_t stack)
     child->is_protected = false;
     child->pending_signals = 0;
     child->alarm_at = 0;
+    child->cpu_time = 0;
     for (int fd = 0; fd < MAX_FDS; fd++) {
         if (child->files[fd])
             file_share(child->files[fd]);

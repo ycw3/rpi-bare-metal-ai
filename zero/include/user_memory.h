@@ -9,7 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Whether the current program could access every page of this range itself.
+// Whether the current program could access every page of this range itself. If the range is
+// in the stack, this adds the pages that are missing.
 bool user_can_access(uintptr_t start, size_t size, bool for_writing);
 
 // Copy a structure to or from the program. Return 0 or -EFAULT. The kernel must not work

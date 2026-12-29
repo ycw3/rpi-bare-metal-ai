@@ -19,7 +19,10 @@
 // what it got from mmap(), and its stack. The heap grows up and mmap() hands out memory
 // from the top down, so they share the free space. Between mmap() and the stack is a gap,
 // so that a program that uses too much stack is stopped instead of overwriting something.
-#define USER_STACK_SIZE (64 * 1024)
+//
+// This is how large the stack can get. It starts with a single page, and gets the others when
+// the program uses them.
+#define USER_STACK_SIZE (8 * 1024 * 1024)
 #define MAPPINGS_END    (USER_END - USER_STACK_SIZE - 0x100000)
 
 struct process {
@@ -44,6 +47,8 @@ struct process {
     uint64_t pending_signals; // have arrived, but no thread has dealt with them yet
     struct signal_action signal_actions[SIGNAL_COUNT];
     uint64_t alarm_at, alarm_interval; // when to send SIGALRM, or 0
+
+    uint64_t cpu_time; // of all its threads together. See thread_count_time()
 
     int wait_status; // once it has ended: why, in the format of waitpid()
 
@@ -74,6 +79,10 @@ int arguments_end_list(struct arguments *arguments); // adds the NULL
 // Starts the first process, which becomes the ancestor of all others. Its input and
 // output are the console.
 int process_start_first(const char *path);
+
+// Gives the current program the page of its stack that this address is in. Returns false if
+// the address isn't in the stack, or it already has that page, or there is no memory left.
+bool process_grow_stack(uintptr_t address);
 
 // Starts a process that runs a function in the kernel, which must never return. It has
 // no program and can't be stopped.

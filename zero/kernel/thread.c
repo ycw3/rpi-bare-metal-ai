@@ -89,6 +89,15 @@ struct thread *thread_find(int id)
 
 // Switching
 
+void thread_count_time(void)
+{
+    static uint64_t last_call;
+    uint64_t now = timer_us();
+    current_thread->cpu_time += now - last_call;
+    current->cpu_time += now - last_call;
+    last_call = now;
+}
+
 // Picks the next thread that can run, going round the table so that each one gets
 // its turn, and switches to it. Interrupts must be blocked.
 static void switch_to_next(void)
@@ -111,6 +120,7 @@ static void switch_to_next(void)
     if (slot != 0 && *(uint32_t *)kernel_stacks[slot] != STACK_GUARD)
         panic("%s[%d] ran out of kernel stack", next->process->name, next->id);
 
+    thread_count_time();
     struct thread *previous = current_thread;
     current_thread = next;
     if (current != next->process) {

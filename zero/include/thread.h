@@ -32,6 +32,8 @@ struct thread {
     struct floats floats; // the same for the floating-point unit
     uint32_t pointer;     // see sys_set_tls()
 
+    uint64_t cpu_time; // see thread_count_time()
+
     const void *waiting_for; // see thread_wait(). NULL once that has happened
     uint64_t wake_at;        // or 0 if it waits for as long as it takes
 
@@ -107,6 +109,11 @@ int thread_sleep_until(uint64_t time_us);
 // The same for a number of milliseconds. This one also works while the kernel starts,
 // when there is no other thread to switch to.
 void thread_sleep_ms(uint32_t milliseconds);
+
+// Counts for how long programs keep the CPU busy, in microseconds. This adds the time since
+// the last call to cpu_time in current_thread and in current. It happens whenever the CPU
+// switches to another thread. Call it before you look at one of the two.
+void thread_count_time(void);
 
 // Called for each timer tick, from the interrupt.
 void threads_tick(void);

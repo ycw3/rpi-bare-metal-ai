@@ -17,18 +17,26 @@ static struct time64 from_microseconds(uint64_t us)
     return (struct time64){ us / MICROSECONDS_PER_SECOND, us % MICROSECONDS_PER_SECOND * 1000 };
 }
 
-static bool is_supported(int clock)
+// The Pi has no clock that keeps running while it is off, so these two start at 0 when it is
+// turned on. For the one that knows the date, that means 1970.
+static bool is_normal(int clock)
 {
     return clock == CLOCK_REALTIME || clock == CLOCK_MONOTONIC;
 }
 
-// The Pi has no clock that keeps running while it is off, so every clock starts at 0 when
-// it is turned on. For the one that knows the date, that means 1970.
+static bool is_supported(int clock)
+{
+    return is_normal(clock) || clock == CLOCK_PROCESS_CPU || clock == CLOCK_THREAD_CPU;
+}
+
 int sys_clock_gettime64(int clock, uintptr_t result)
 {
     if (!is_supported(clock))
         return -EINVAL;
-    struct time64 time = from_microseconds(timer_us());
+    thread_count_time();
+    uint64_t us = clock == CLOCK_PROCESS_CPU ? current->cpu_time
+                : clock == CLOCK_THREAD_CPU ? current_thread->cpu_time : timer_us();
+    struct time64 time = from_microseconds(us);
     return copy_to_program(result, &time, sizeof time);
 }
 
@@ -69,7 +77,7 @@ int get_end_time(uintptr_t address, uint64_t *end)
 static int sleep(int clock, int flags, struct time64 *time)
 {
     uint64_t us;
-    int error = is_supported(clock) ? to_microseconds(*time, &us) : -EINVAL;
+    int error = is_normal(clock) ? to_microseconds(*time, &us) : -EINVAL;
     if (error)
         return error;
     uint64_t end = flags & TIMER_ABSTIME ? us : timer_us() + us;

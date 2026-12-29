@@ -116,6 +116,9 @@ void trap_handler(struct trap_frame *frame, unsigned kind)
         cpu_interrupts_block();
         if (was_interrupted) // go back to the svc instruction, to make the call again
             frame->pc -= frame->cpsr & CPSR_THUMB ? 2 : 4;
+    } else if (kind == TRAP_DATA_ABORT && process_grow_stack(cpu_data_fault_address())) {
+        // Now there is something. The program goes back to the same instruction, and never
+        // finds out.
     } else {
         handle_program_fault(frame, kind);
     }

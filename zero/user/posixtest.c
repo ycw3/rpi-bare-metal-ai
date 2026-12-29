@@ -7,6 +7,7 @@
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -392,6 +393,51 @@ static int child_uses_removed_memory(void)
     return memory[0];
 }
 
+// Uses about this many kilobytes of its stack.
+static int use_stack(int kilobytes)
+{
+    volatile char memory[1000];
+    memory[0] = kilobytes;
+    return kilobytes > 1 ? use_stack(kilobytes - 1) + (memory[0] != (char)kilobytes) : 0;
+}
+
+static int child_uses_too_much_stack(void)
+{
+    return use_stack(20000);
+}
+
+static int child_reads_below_its_stack(void)
+{
+    return *(volatile char *)((uintptr_t)__builtin_frame_address(0) - 9 * 1024 * 1024);
+}
+
+// The kernel adds pages to the stack when they are used. That can be by the program, in any
+// order, or by the kernel itself, when it does something for the program.
+static void test_stack(void)
+{
+    int fds[2];
+    char memory[1000000];
+    CHECK(pipe(fds) == 0 && write(fds[1], "hello", 6) == 6);
+    CHECK(read(fds[0], memory + 100000, 6) == 6 && strcmp(memory + 100000, "hello") == 0);
+    CHECK(write(fds[1], memory + 200000, 4096) == 4096); // nobody has used that part yet
+    CHECK(read(fds[0], memory + 300000, 4096) == 4096 && memory[300000] == 0);
+    memory[0] = 'x';
+    close(fds[0]);
+    close(fds[1]);
+
+    CHECK(use_stack(3000) == 0 && memory[0] == 'x');
+    pid_t pid = fork();
+    if (pid == 0)
+        _exit(memory[0] != 'x' || strcmp(memory + 100000, "hello") != 0 || use_stack(4000) != 0);
+    int status = -1;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+
+    status = run(child_uses_too_much_stack);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+    status = run(child_reads_below_its_stack);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+}
+
 static void test_memory(void)
 {
     const int both = PROT_READ | PROT_WRITE, private = MAP_PRIVATE | MAP_ANONYMOUS;
@@ -454,6 +500,58 @@ static void test_memory(void)
     CHECK_ERROR((int)mmap((void *)0x8000, page, both, private | MAP_FIXED, -1, 0), EINVAL);
     CHECK_ERROR((int)mmap(NULL, 0x3F000000, both, private, -1, 0), ENOMEM);
     CHECK_ERROR(munmap((void *)0x40000001, page), EINVAL);
+}
+
+static int milliseconds_on(clockid_t clock)
+{
+    struct timespec time;
+    clock_gettime(clock, &time);
+    return time.tv_sec * 1000 + time.tv_nsec / 1000000;
+}
+
+// The checks below allow for a lot of inaccuracy, because QEMU's time goes on while the
+// computer that it runs on is busy with something else.
+static void *keep_busy(void *unused)
+{
+    int start = milliseconds_on(CLOCK_THREAD_CPUTIME_ID);
+    while (milliseconds_on(CLOCK_THREAD_CPUTIME_ID) - start <= 200)
+        ;
+    return unused;
+}
+
+// Clocks that only run while the program does.
+static void test_cpu_time(void)
+{
+    struct timespec resolution, wait = { 0, 200000000 };
+    CHECK(clock_getres(CLOCK_PROCESS_CPUTIME_ID, &resolution) == 0);
+    CHECK(clock_nanosleep(CLOCK_THREAD_CPUTIME_ID, 0, &wait, NULL) == EINVAL);
+
+    clock_t before = clock();
+    CHECK(before != (clock_t)-1);
+    nanosleep(&wait, NULL);
+    CHECK(clock() - before < CLOCKS_PER_SEC / 10);
+    keep_busy(NULL);
+    CHECK(clock() - before >= CLOCKS_PER_SEC / 5);
+
+    // Another thread counts for the process, but not for this thread. Another process counts
+    // for neither.
+    int process = milliseconds_on(CLOCK_PROCESS_CPUTIME_ID);
+    int thread = milliseconds_on(CLOCK_THREAD_CPUTIME_ID);
+    pthread_t other;
+    pthread_create(&other, NULL, keep_busy, NULL);
+    pthread_join(other, NULL);
+    CHECK(milliseconds_on(CLOCK_PROCESS_CPUTIME_ID) - process >= 199);
+    CHECK(milliseconds_on(CLOCK_THREAD_CPUTIME_ID) - thread < 100);
+    process = milliseconds_on(CLOCK_PROCESS_CPUTIME_ID);
+    pid_t pid = fork();
+    if (pid == 0) {
+        int start = milliseconds_on(CLOCK_PROCESS_CPUTIME_ID);
+        keep_busy(NULL);
+        _exit(start < 100 ? 0 : 1);
+    }
+    int status = -1;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    CHECK(milliseconds_on(CLOCK_PROCESS_CPUTIME_ID) - process < 100);
 }
 
 static _Thread_local int own_variable = 5;
@@ -573,7 +671,9 @@ int main(int argc, char **argv)
     test_directories();
     test_processes();
     test_pipes();
+    test_stack();
     test_memory();
+    test_cpu_time();
     test_system();
     test_bad_arguments();
     test_library();
