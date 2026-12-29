@@ -1,15 +1,19 @@
 # Raspberry Pi Zero W
 
 A small Unix-like system: a shell, pipes, files in memory and on the SD card, and
-programs written in ordinary C, each in memory of its own. It also has windows, in the style
-of 1992. They use musl, a C library made
-for Linux, unchanged. The system uses the HDMI screen, a USB keyboard and the serial port.
+programs written in ordinary C, each in memory of its own. They use musl, a C library made
+for Linux, unchanged. It also has windows, in the style of 1992. The system uses the HDMI
+screen, a USB keyboard and mouse, and the serial port.
 
 - [STAGES.md](STAGES.md) explains how it was built, step by step, and what is missing.
-- The code walkthrough shows how it works, one step at a time, with the source beside
-  it. [Part 1](https://ycw3.github.io/rpi-bare-metal-ai/zero/) is about the first version
-  of the kernel, and [Part 2](https://ycw3.github.io/rpi-bare-metal-ai/zero/system/) about
-  the system at stage 9, before it spoke Linux's interface.
+- The code walkthrough shows how it works, one step at a time, with the source beside it:
+  - [Part 1](https://ycw3.github.io/rpi-bare-metal-ai/zero/): the first version of the kernel
+  - [Part 2](https://ycw3.github.io/rpi-bare-metal-ai/zero/system/): processes, files and a
+    shell, up to stage 9
+  - [Part 3](https://ycw3.github.io/rpi-bare-metal-ai/zero/musl/): the C library, signals and
+    threads, stages 10 to 13
+  - [Part 4](https://ycw3.github.io/rpi-bare-metal-ai/zero/windows/): the mouse and the
+    windows, stages 14 to 20
 
 ## Set up
 
@@ -127,7 +131,7 @@ screen /dev/cu.usbserial-0001 115200
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
 | `third_party/` | FatFs, for the SD card's filesystem, and musl, the C library for programs |
-| `docs/` | The code walkthrough: its two pages, the parts they share, and the script that builds them |
+| `docs/` | The code walkthrough: its four pages, what they share, and the script that builds them |
 | `tests/` | The tests: `boot_test.py` and `gui_test.py` run the system in QEMU, the others run on your computer |
 
 The drivers follow the
