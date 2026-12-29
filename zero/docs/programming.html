@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Step through what it takes to write programs on a Raspberry Pi Zero W with a small system of its own, with the source and the real screen beside each step: an editor, escape sequences, a C compiler, a cache for the SD card, fractions, stacks that grow, Lua and Python.">
+<title>Programming on the Pi</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Condensed:wght@700&display=swap">
+<style>
+/*STYLE*/
+.top{padding-bottom:20px}
+/* The screen comes first. What is behind it has a place of its own, .facts. */
+.grid{grid-template-areas:"flow code say" "flow code pi" "flow code facts";grid-template-rows:auto auto 1fr}.facts{grid-area:facts}
+.say{min-height:290px}.grid[data-big] .facts{display:none}
+.tabs{grid-template-columns:repeat(8,minmax(0,1fr))}.tabs button{border-radius:10px}
+.mode{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;font-size:13px;text-align:center}
+.mode span{padding:7px 1px;border-radius:6px;background:var(--mist);color:var(--mut)}
+.mode .on{background:var(--berry);color:#fff;font-weight:600}
+#who{margin:8px 0 10px;font-size:15px}
+.facts h4{margin:0;font-size:14px;font-weight:400;color:var(--mut)}
+.shot{position:relative;border:8px solid #2b2b2e;border-radius:8px;overflow:hidden;background:#000}
+.shot img,.shot canvas{display:block;width:100%;height:auto;aspect-ratio:5/3;border:0;border-radius:0}
+.marks{position:absolute;inset:0;pointer-events:none}
+.marks i{position:absolute;outline:2px solid #ff5c86;background:#ff5c8626}
+.grid[data-big=pi] figure{width:min(100%,max(300px,calc((100vh - 330px)*1.66)))}
+.words{border-collapse:collapse;width:100%;font-size:14px}
+.words td{border:1px solid var(--line);padding:4px 10px;vertical-align:top}.words td:first-child{font:13px/1.6 var(--mono);width:8.5em;background:var(--mist)}
+.words .new td{background:var(--hl)}
+.procs{list-style:none;margin:4px 0 0;padding:0;font-size:14px}
+.procs li{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr);gap:10px;padding:5px 10px;border-top:1px solid var(--line)}
+.procs li:last-child{border-bottom:1px solid var(--line)}
+.procs b{font:600 13px/1.6 var(--mono)}.procs .run{background:var(--hl)}.procs .off{color:var(--mut)}
+.facts dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:10px 0 14px;font-size:14px;align-items:baseline}.facts dt{color:var(--mut)}.facts dd{margin:0}#extra dd{font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
+.desk{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(300px,1fr);gap:32px;margin-top:24px;align-items:start}
+.desk input[type=range]{width:100%;height:44px;margin:6px 0 0;accent-color:#ff5c86}
+.row{display:flex;flex-wrap:wrap;gap:6px}.row button{background:#1c1c1f;color:#fff;border-radius:8px;padding:0 14px;font-size:14px}.row button:disabled{background:none;color:#a5a5ad;cursor:default}.row [aria-pressed=true]{background:#b01041}
+.own{display:grid;gap:4px;margin:14px 0;font-size:14px;color:#cfcfd2}.own input{height:46px;width:100%;padding:0 12px;font:15px var(--mono);background:#1c1c1f;color:#fff;border:2px solid #6b6b72;border-radius:8px}.lab .own code{color:#ff92b0}
+.bits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.bits div{background:#1c1c1f;border-radius:8px;padding:8px 12px}
+.bits b{display:block;font:600 18px/1.4 var(--mono);color:#ff92b0;min-height:1.4em;overflow-wrap:anywhere}.bits span{font-size:14px;color:#cfcfd2}
+.lab .verdict{font-size:17px;color:#fff;margin:14px 0;min-height:4.7em}
+.stream{position:relative;height:10.6em;overflow:auto;background:#1c1c1f;border-radius:8px;padding:10px 12px;font:13px/1.75 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:#85858d}
+.stream span{border-radius:3px}.stream .past{color:#e8e8ea}.stream .cmd{color:#a4566d}.stream .cmd.past{color:#ff92b0}.stream .now{background:#b01041;color:#fff!important}
+.pic{display:block;margin-top:14px;max-width:100%;height:auto;border-radius:6px}
+details{margin-top:20px;font-size:15px}summary{cursor:pointer}
+@media(max-width:1399px){.grid{grid-template-areas:"say say pi" "facts facts pi" "flow code code";grid-template-rows:auto auto auto}.say{min-height:200px}.tabs{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:1079px){.desk{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:639px){.grid{grid-template-areas:"say" "code" "pi" "facts" "flow"}.say{min-height:330px}.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.mode{font-size:12px}}
+</style>
+</head>
+<body>
+<header class="band top"><div class="in">
+<h1>From an editor to a program of your own</h1>
+<p>Part 5 of the walkthrough. Until now, all programs were compiled on another computer. Now the system from <a href="../system/">Part 2</a>, <a href="../musl/">Part 3</a> and <a href="../windows/">Part 4</a> has an editor, a C compiler, Lua and Python, and you can write programs on the Pi itself. These tools come from elsewhere. The journeys are about what the kernel had to learn for them. The pictures are from the real screen.</p>
+<div class="tabs" id="tabs"></div>
+</div></header>
+
+<main>
+<section class="band" id="tool"><div class="in grid" id="grid">
+<nav class="flow" aria-label="Steps"><p>Indented steps are part of the one above.</p><ol id="list"></ol></nav>
+<div class="code"><header><a id="file" href="#"></a><span id="where"></span><button class="grow" data-for="code" aria-label="Expand the code">Expand</button></header><pre id="src" tabindex="0" aria-label="Source code"></pre></div>
+<div class="say"><div class="nav"><button id="prev">Back</button><button id="next">Next</button><span id="count"></span></div>
+<div aria-live="polite"><h3 id="title"></h3><p id="text"></p></div></div>
+<div class="pi"><figure><div class="shot" id="frame"><img id="shot" width="400" height="240" alt=""><div class="marks" id="marks"></div></div><table class="words" id="words"></table><figcaption><span id="legend"></span><button class="grow" data-for="pi" aria-label="Expand the screen">Expand</button></figcaption></figure></div>
+<div class="facts"><div class="mode" id="mode" aria-hidden="true"><span>Program</span><span>Kernel</span><span>Interrupt</span><span>Asleep</span></div>
+<p id="who"></p>
+<dl id="extra"></dl>
+<div id="plist"><h4 id="pname"></h4><ul class="procs" id="procs"></ul></div></div>
+</div></section>
+
+<section class="band mist split"><div class="in">
+<h2>Three terminals, one editor</h2>
+<p>A program like <code>vi</code> prints one line of characters, with text and commands in it, and reads another one, with keys. It doesn't know what is at the other end. The three pink boxes all understand the same commands: the text screen in the kernel, the terminal in a window, and the one on a computer that is connected with a cable. The black arrows are text, and the red ones are keys.</p>
+<div class="scroll"><svg viewBox="0 0 1100 506" role="img" aria-label="vi, lua, micropython and your own programs send text to the terminal in the kernel, tty.c, and get keys from it. From there, the text goes to one of three places that understand its commands: the text screen, which draws on HDMI, the terminal in a window, which is a program itself, and through the serial port to another computer. Keys come from the USB keyboard, from the terminal in a window, and from the other computer.">
+<defs><marker id="ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--ink)"/></marker><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--acc)"/></marker></defs>
+<rect x="90" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="165.0" y="28" text-anchor="middle" class="m">vi</text><text x="165.0" y="46" text-anchor="middle">from BusyBox</text>
+<path d="M130 56V182" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M202 184V60" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<rect x="270" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="345.0" y="28" text-anchor="middle" class="m">lua</text><text x="345.0" y="46" text-anchor="middle">from Lua</text>
+<path d="M310 56V182" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M382 184V60" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<rect x="450" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="525.0" y="28" text-anchor="middle" class="m">micropython</text><text x="525.0" y="46" text-anchor="middle">from MicroPython</text>
+<path d="M490 56V182" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M562 184V60" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<rect x="630" y="8" width="150" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="705.0" y="28" text-anchor="middle" class="m">steer</text><text x="705.0" y="46" text-anchor="middle">yours</text>
+<path d="M670 56V182" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M742 184V60" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<text x="140" y="98" text-anchor="start">text</text>
+<text x="212" y="98" text-anchor="start">keys</text>
+<path d="M0 138H1100" stroke="var(--acc)" stroke-width="2" stroke-dasharray="7 6"/>
+<text x="0" y="128" text-anchor="start" class="m" style="fill:var(--acc)">svc</text>
+<text x="0" y="108" text-anchor="start">user/</text>
+<text x="0" y="160" text-anchor="start">kernel/</text>
+<rect x="90" y="184" width="690" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="435.0" y="204" text-anchor="middle" class="m">terminal</text><text x="435.0" y="222" text-anchor="middle">tty.c: collects lines, or hands out single keys</text>
+<rect x="900" y="8" width="170" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="985.0" y="28" text-anchor="middle" class="m">terminal</text><text x="985.0" y="46" text-anchor="middle">user/terminal.c, escape.c</text>
+<path d="M780 198H950V60" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M1020 56V218H784" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<text x="790" y="190" text-anchor="start">text</text>
+<text x="790" y="238" text-anchor="start">keys</text>
+<text x="940" y="98" text-anchor="end">in a window</text>
+<path d="M190 232V286" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<rect x="90" y="288" width="200" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="190.0" y="308" text-anchor="middle" class="m">text screen</text><text x="190.0" y="326" text-anchor="middle">screen.c, escape.c</text>
+<path d="M190 336V438" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M420 288V236" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<rect x="320" y="288" width="200" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="420.0" y="308" text-anchor="middle" class="m">keyboard</text><text x="420.0" y="326" text-anchor="middle">keyboard.c, input.c</text>
+<path d="M420 440V340" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<path d="M620 232V438" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M690 440V236" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<path d="M0 386H1100" stroke="var(--acc)" stroke-width="2" stroke-dasharray="7 6"/>
+<text x="0" y="376" text-anchor="start" class="m" style="fill:var(--acc)">hal.h</text>
+<text x="0" y="408" text-anchor="start">board/</text>
+<rect x="90" y="440" width="200" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="190.0" y="460" text-anchor="middle" class="m">HDMI</text><text x="190.0" y="478" text-anchor="middle">framebuffer.c</text>
+<rect x="320" y="440" width="200" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="420.0" y="460" text-anchor="middle" class="m">USB</text><text x="420.0" y="478" text-anchor="middle">usb_controller.c</text>
+<rect x="550" y="440" width="230" height="48" rx="8" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="665.0" y="460" text-anchor="middle" class="m">serial port</text><text x="665.0" y="478" text-anchor="middle">uart.c</text>
+<rect x="900" y="440" width="170" height="48" rx="8" fill="var(--hl)" stroke="var(--ink)" stroke-width="1.5"/><text x="985.0" y="460" text-anchor="middle" class="m">another computer</text><text x="985.0" y="478" text-anchor="middle">a terminal of its own</text>
+<path d="M780 454H896" fill="none" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ai)"/>
+<path d="M900 476H784" fill="none" stroke="var(--acc)" stroke-width="3" marker-end="url(#ah)"/>
+<text x="838" y="446" text-anchor="middle">text</text>
+<text x="838" y="498" text-anchor="middle">keys</text>
+</svg></div>
+</div></section>
+
+<section class="band lab"><div class="in">
+<h2>Be the terminal</h2>
+<p>This does the same as <code>escape_parse()</code> in the kernel and <code>run_command()</code> for the text screen. The first example is what <code>vi</code> really sent when it opened <code>primes.c</code>. Drag the slider to see the picture appear, or take it one character at a time.</p>
+<div class="desk">
+<div><div class="shot"><canvas id="cells" width="800" height="480" role="img" aria-label="A text screen with 15 rows and 50 columns that shows what has been sent so far."></canvas></div>
+<input type="range" id="place" min="0" value="0" aria-label="How much has been sent">
+<div class="row"><button id="one">Next character</button><button id="piece">Next command or text</button><button id="all">All of it</button><button id="none">Start over</button></div></div>
+<div><div class="row" id="samples"></div>
+<label class="own" for="own"><span>Or send something of your own. Write <code>\e</code> for Escape, and <code>\n</code> for a new line.</span><input id="own" type="text" maxlength="300" placeholder="\e[31mred\e[m" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<div class="bits" id="bits"></div><p class="verdict" id="verdict" aria-live="polite"></p>
+<div class="stream" id="stream" tabindex="0" role="group" aria-label="The characters. What has been sent is bright, and commands are pink."></div></div>
+</div></div></section>
+
+<section class="band try"><div class="in">
+<h2>Now make it yours</h2>
+<div class="two">
+<div><h3>Write it on the Pi</h3>
+<p>Type <code>vi /sd/steer.c</code>, press <code>i</code>, and type this. <code>vi</code> indents each new line like the one before. For more, type spaces, and for less, press Backspace:</p>
+<pre>// steer: the arrow keys draw a line, and q ends it.
+
+#include &lt;stdio.h&gt;
+#include &lt;termios.h&gt;
+#include &lt;unistd.h&gt;
+
+int main(void)
+{
+    struct termios before, keys;
+    tcgetattr(0, &amp;before);
+    keys = before;
+    keys.c_lflag &amp;= ~(ICANON | ECHO); // single keys, and don't show them
+    tcsetattr(0, TCSAFLUSH, &amp;keys);
+    printf("\033[2J\033[?25l"); // an empty screen without a cursor
+
+    int row = 7, column = 20, steps = 0;
+    char key = 0;
+    while (key != 'q') {
+        printf("\033[%d;%dH\033[%dm*", row, column, 31 + steps++ / 5 % 6);
+        fflush(stdout);
+        do // an arrow key is Escape, [ and a letter
+            read(0, &amp;key, 1);
+        while (key == '\033' || key == '[');
+        row += (key == 'B') - (key == 'A');
+        column += (key == 'C') - (key == 'D');
+    }
+
+    printf("\033[m\033[2J\033[H\033[?25h");
+    fflush(stdout);
+    tcsetattr(0, TCSAFLUSH, &amp;before);
+    return 0;
+}</pre>
+<p style="margin-top:14px">Then press Escape, type <code>:w</code> to save it, and <code>:!tcc -run %</code> to compile and run it. The <code>%</code> is the name of the file. Draw something with the arrow keys:</p>
+<img class="pic" id="pic" alt="A black screen with a spiral of stars, in which the color changes after every five" width="400" height="240"></div>
+<div><h3>Break something on purpose</h3>
+<p>Line numbers are for the version on this page. Undo your changes with <code>git restore .</code></p>
+<ul>
+<li><b>Make the cache too small</b><code>card_cache.c</code> line <!--LINE kernel/card_cache.c #define PLACES 4096-->: change 4096 to 16. Then type <code>cd /sd/lua</code> and <code>tcc @compile.txt</code>, which compiles Lua. In QEMU, this took us 22 seconds instead of 3. Without any cache, it was 13. Why is a small one worse than none?</li>
+<li><b>Forget whose numbers they are</b><code>thread.c</code> line <!--LINE kernel/thread.c     floats_load(&next->floats);-->: delete it. Now a program that gets its turn finds the numbers of the one before in its registers. Run <code>floattest</code>. When we did that, 7 of its 18 checks failed.</li>
+<li><b>Leave the mess</b><code>sh.c</code> line <!--LINE user/sh.c             restore_terminal();-->: leave only the <code>;</code> of it. Run <code>crash terminal</code>. Everything stays red on blue, and you can't see what you type, although it still works.</li>
+</ul></div>
+</div>
+<p style="margin-top:28px">Stages 21 to 24 in <a href="https://github.com/ycw3/rpi-bare-metal-ai/blob/main/zero/STAGES.md">STAGES.md</a> go through the same code in the order in which it was built. The <a href="https://github.com/ycw3/rpi-bare-metal-ai/tree/main/zero#programs-written-on-the-pi">README</a> has the most important keys of <code>vi</code>, and shows how to compile larger programs.</p>
+<details><summary>Licenses, for the files on this page that belong to other programs</summary><p style="margin-top:10px">The files in <code>third_party/busybox/</code> are part of <code>vi</code> from <a href="https://busybox.net/">BusyBox</a>, under the license below. The changes in <code>third_party/tcc/</code> are for <a href="https://bellard.org/tcc/">TinyCC</a>, which is under the GNU Lesser General Public License, version 2.1.</p><pre>/*BUSYBOX_LICENSE*/</pre></details>
+</div></section>
+</main>
+
+<script>{
+const D=/*DATA*/;
+const PICTURES=/*PICTURES*/;
+const $=id=>document.getElementById(id),esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+
+// What is in the pictures, for people who can't see them.
+const ALT={
+prompt:'The text screen. After the messages of the kernel, the shell waits for a command.',
+command:'The text screen. The user has typed vi /sd/primes.c.',
+blank:'An empty black screen.',
+half:'The first lines of a C program: two comments in cyan, and the word #include in bright blue. The rest is still empty.',
+vi:'vi with the file primes.c. Comments, keywords, numbers and names of headers have different colors. The cursor is on the first character.',
+down:'The same. The cursor is on the second line, and the line at the bottom says 2/29.',
+window:'A window with the title Terminal - vi. It shows the same file, in the same colors.',
+left:'The text screen from before is back, with a new prompt.',
+'crash-other':'A blue screen with one line of red text at the bottom: This is another screen.',
+'crash-message':'The blue screen. Below the first line, also in red: crash[5] was stopped: tried to read address 0x00008000: not allowed.',
+'crash-repaired':'The black screen from before is back, with a new prompt in the normal color.',
+'tcc-typed':'The text screen. The user has typed tcc -o primes primes.c.',
+'tcc-done':'The prompt is back. The command ls -l primes says that the file has 25488 bytes.',
+primes:'./primes 40 has printed the prime numbers from 2 to 37, and: 30.0% of the numbers up to 40 are prime.',
+'tcc-run':'tcc -run primes.c 10 has printed 2 3 5 7, and: 40.0% of the numbers up to 10 are prime.',
+'floattest-runs':'The text screen. The user has started floattest, and it has not printed anything yet.',
+floattest:'The program floattest has printed: PASS: 18 checks, 0 failed.',
+'lua-typed':'The text screen. The user has typed lua /sd/queens.lua.',
+queens:'A chessboard made of dots, with eight letters Q on it. Below it: 92 solutions, found in 0.32 seconds.',
+python:'MicroPython has started and shows its prompt. The user has typed import random.',
+dice:'After random.randint(1, 6), MicroPython has printed a 3.',
+sleep:'After time.sleep(0.5), the next prompt of MicroPython has appeared.'};
+
+// The journeys. Each step has:
+//   t, c   a title, and the function it is in
+//   f, l   the file and lines to show; build.py finds the lines by their text
+//   d      how deep it is in the list
+//   m, w   what the CPU is doing (u = program, k = kernel, i = interrupt, z = asleep), and for whom
+//   i, r   the picture of the screen, and parts of it to mark, as [column, row, width, height]
+//   n      what the marked parts are
+//   k      a part of memory instead of the picture: a title, then rows of [where, what is there],
+//          with a third element if the row is new
+//   p      the processes or threads and what they are doing
+//   e      anything else worth showing
+//   x      the explanation
+const FIRST=['0x7ffff000','the first page, with the arguments'],EARLIER=['0x7fffd000','two pages that an earlier test has used'],NOTHING=['\u2026','nothing'],LIMIT=['0x7f800000','it may grow to here'];
+const J=[
+{id:'open-an-editor',n:'Open an editor',s:'From lines to single keys',steps:[
+{t:'What normal looks like',c:'main()',f:'user/sh.c',l:[["        signal(SIGINT, SIG_IGN); // Ctrl-C is for the command, not for us", "        tcgetattr(0, &settings);"]],d:0,m:'u',w:'sh[3]',i:'prompt',p:'3 sh runs',e:{'c_lflag':'0x803b'},x:'When the shell starts, it asks the terminal for its settings, and keeps a copy. Right now, the kernel collects a line, shows what you type, and lets you correct it with Backspace. That\u2019s what a shell wants. Other programs may want something else, so it\u2019s good to know what normal is.'},
+{t:'Give me every key',c:'set_termios_to_raw()',f:'third_party/busybox/support.c',l:[["int set_termios_to_raw(int fd, struct termios *old, int flags)", "}"]],d:0,m:'u',w:'vi[4]',i:'command',p:'3 sh waits for its child|4 vi runs',e:{'c_lflag':'0x803b \u2192 0x8031','Cleared':'ICANON, ECHO'},x:'You type vi /sd/primes.c. An editor can\u2019t work with whole lines. It needs each key as soon as you press it, and nothing may appear unless the editor draws it. So vi takes the current settings, clears a few bits, and hands them back. ICANON means \u201ccollect lines\u201d, and ECHO means \u201cshow what is typed\u201d.'},
+{t:'Out and in again',c:'tty_control()',f:'kernel/tty.c',l:[["    case TCGETS:", "        return copy_from_program(&t->settings, argument, sizeof t->settings);"]],d:1,m:'k',w:'the kernel, for vi[4]',i:'command',p:'3 sh waits for its child|4 vi runs',e:{'Call':'54, ioctl','Requests':'0x5401, then 0x5402'},x:'For the kernel, the settings are a structure that it copies to the program and back. Most of the bits do nothing here. They exist because Linux has them, and programs may ask. From now on, whoever reads from this terminal gets single keys.'},
+{t:'How much fits on the screen?',c:'tty_control()',f:'kernel/tty.c',l:[["    struct window_size size = t->size;", "    }"],["    case TIOCGWINSZ:", "        return copy_to_program(argument, &size, sizeof size);"]],d:1,m:'k',w:'the kernel, for vi[4]',i:'command',p:'3 sh waits for its child|4 vi runs',e:{'Rows':'15','Columns':'50'},x:'vi has to know where the last line is. For the real screen, that\u2019s easy. But at the other end of the serial cable is a window of any size, and the kernel can\u2019t see it. For that, there is a program, resize. It asks the terminal over there, and tells the kernel.'},
+{t:'Commands in the text',c:'',f:'include/escape.h',l:[["// Escape sequences: what programs and terminals say to each other besides plain text. They start", "// The first terminal that worked like this was the VT100 from 1978."]],d:0,m:'u',w:'vi[4]',i:'command',p:'3 sh waits for its child|4 vi runs',e:{'vi sends':'Esc[?1049h'},x:'Now vi can draw. But all it has is a line of characters to the terminal, the same one that hello uses. So there are commands in the middle of the text. Each starts with the character Escape. The first one that vi sends means: go to another screen.'},
+{t:'What is text, and what isn\u2019t?',c:'escape_parse()',f:'kernel/escape.c',l:[["    case STATE_NUMBERS:", "            return ESCAPE_DONE;"]],d:1,m:'k',w:'the kernel, for vi[4]',i:'command',p:'3 sh waits for its child|4 vi runs',e:{'numbers[0]':'1049','is_private':'true','command':'h'},x:'The kernel looks at every character that a program prints. After an Escape and a [, it isn\u2019t text any more. Digits are collected, and the first letter ends the command and says what to do. Here, h means \u201cturn on\u201d, and the number says what.'},
+{t:'Keep the old one',c:'switch_screen()',f:'kernel/screen.c',l:[["static void switch_screen(bool to_other)", "}"]],d:1,m:'k',w:'the kernel, for vi[4]',i:'blank',p:'3 sh waits for its child|4 vi runs',e:{'Kept':'15 \u00d7 50 letters with colors'},x:'The kernel remembers what is on the screen as letters and colors, not as pixels. So it can copy all of them, and start with an empty screen. When vi ends, it sends the same number with an l, and everything comes back, as if vi had never been there.'},
+{t:'Read the file',c:'xmalloc_open_read_close()',f:'third_party/busybox/support.c',l:[["void *xmalloc_open_read_close(const char *path, size_t *max_size)", "}"]],d:0,m:'u',w:'vi[4]',i:'blank',p:'3 sh waits for its child|4 vi runs',e:{'File':'/sd/primes.c, 688 bytes'},x:'This is simple. vi reads the whole file into its memory, and closes it. All your changes happen there. If you turn off the Pi before you save them, the file on the card is still the old one.'},
+{t:'Cut it into pieces',c:'next_piece()',f:'third_party/busybox/highlight.c',l:[["static const char *next_piece(const char *at)", "\t\treturn find_line_end(at);"],["char highlight_character(const char *at)", "}"]],d:0,m:'u',w:'vi[4]',i:'blank',p:'3 sh waits for its child|4 vi runs',e:{'Piece 1':'// A program to compile \u2026','Its color':'36, cyan'},x:'The colors are our addition. This code doesn\u2019t understand programs. It only knows what a comment, a word or a number looks like. It starts at the beginning of the file each time that vi draws, because a /* at the top can change the color of everything below.'},
+{t:'Send only what is new',c:'write_with_colors()',f:'third_party/busybox/changes.patch',l:[["+static void write_with_colors(const char *chars, const char *colors, int count)", "+}"]],d:0,m:'u',w:'vi[4]',i:'half',r:[[0,3,8,1]],n:'what this has printed last',p:'3 sh waits for its child|4 vi runs',e:{'vi sends':'Esc[4;1H Esc[94m #include Esc[m'},x:'This file has our changes in vi. The lines with a + are new. vi compares each line with what it has drawn before, and sends only the part that is different. A color is one more command: its number, and an m. Without a number, m means \u201cback to normal\u201d.'},
+{t:'From a number to a color',c:'escape_change_style()',f:'kernel/escape.c',l:[["        else if (n >= 30 && n <= 37)", "            style->background = n - 100 + BRIGHT;"]],d:1,m:'k',w:'the kernel, for vi[4]',i:'half',p:'3 sh waits for its child|4 vi runs',e:{'94':'94 \u2212 90 + 8 = 12','escape_colors[12]':'0x80B0FF'},x:'These numbers are much older than our kernel. 30 to 37 are eight colors for text, and 90 to 97 are brighter ones. The bits of the color stand for red, green and blue. So 4 is blue, and with 8 more, it\u2019s a bright blue.'},
+{t:'Draw what has changed',c:'set_cell()',f:'kernel/screen.c',l:[["// Only draws what changes.", "}"]],d:1,m:'k',w:'the kernel, for vi[4]',i:'vi',p:'3 sh waits for its child|4 vi runs',e:{'A cell':'1 byte for the letter, 1 for both colors'},x:'A place on the screen is a letter and two colors. Only if one of them changes are its 128 pixels drawn again. All the commands do nothing but choose the colors, and the place where the next letter goes.'},
+{t:'Wait for you',c:'wait_for_files()',f:'kernel/poll.c',l:[["static int wait_for_files(struct poll_request *requests, unsigned count, uint64_t end)", "}"]],d:0,m:'z',w:'nobody',i:'vi',p:'3 sh waits for its child|4 vi waits for a key',x:'Everything is there. vi asks for the next key with poll(), and there is none. So it sleeps, and the CPU has nothing to do until you press something.'}]},
+
+{id:'press-an-arrow-key',n:'Press an arrow key',s:'One key, three characters',steps:[
+{t:'A key without a letter',c:'input_key()',f:'kernel/input.c',l:[["    if (!is_open) {", "    }"]],d:0,m:'i',w:'the timer interrupt',i:'vi',p:'3 sh waits for its child|4 vi waits for a key',e:{'key':'0x51','character':'0, there is none'},x:'You press the arrow down. As in Part 2, the keyboard sends the number of the key, and the driver looks up the character. For this key, there isn\u2019t one. But programs read characters, and nothing else.'},
+{t:'So make it three',c:'escape_for_key()',f:'kernel/escape.c',l:["    case KEY_DOWN:      return \"\\033[B\";"],d:1,m:'i',w:'the timer interrupt',i:'vi',p:'3 sh waits for its child|4 vi waits for a key',e:{'Down':'Esc[B'},x:'The kernel sends Escape, [ and B. The first terminals did that, and programs still expect it. It\u2019s the same language as in the other direction. If a program prints these three characters, the cursor moves down.'},
+{t:'Into the queue',c:'tty_key_typed()',f:'kernel/tty.c',l:[["    if (t->keys_added - t->keys_taken < KEYS_SIZE) // if it's full, drop it", "    poll_changed();"]],d:1,m:'i',w:'the timer interrupt',i:'vi',p:'3 sh waits for its child|4 vi ready',e:{'In the queue':'Esc [ B'},x:'One after the other, they go where all typed characters go. Nothing says that they belong together. vi is woken up, and will run after the interrupt.'},
+{t:'Only the first one',c:'read_keys()',f:'kernel/tty.c',l:[["    while (!edits_lines(t)) { // another program can change that", "    }"]],d:0,m:'k',w:'the kernel, for vi[4]',i:'vi',p:'3 sh waits for its child|4 vi runs',e:{'Wanted':'1 character','Returned':'Esc','In the queue':'[ B'},x:'vi reads a single character, and gets the Escape. The kernel doesn\u2019t wait for Enter, and doesn\u2019t show anything. The other two are still in the queue, but vi doesn\u2019t know that yet.'},
+{t:'Was that the Escape key?',c:'read_key()',f:'third_party/busybox/changes.patch',l:[["+\t/* Our terminals only send \"ESC [ ...\" for special keys. Anything else is the", "+\t}"]],d:0,m:'u',w:'vi[4]',i:'vi',p:'3 sh waits for its child|4 vi runs',e:{'Waits for':'up to 50 ms'},x:'Now vi has a problem. The real Escape key sends exactly the same character. All vi can do is wait and see whether more comes. If nothing has come after 50 milliseconds, it was the Escape key. That\u2019s why vi always takes a moment to react to it.'},
+{t:'Look it up',c:'read_key()',f:'third_party/busybox/read_key.c',l:["\t\t'O','B'        |0x80,KEYCODE_DOWN    ,","\t\t'[','B'        |0x80,KEYCODE_DOWN    ,",["\t\t\tif (seq[i] & 0x80) {", "\t\t\t}"]],d:1,m:'u',w:'vi[4]',i:'vi',p:'3 sh waits for its child|4 vi runs',e:{'Read':'Esc [ B','Result':'KEYCODE_DOWN'},x:'This time, there is more. The table has the keys that vi knows, and what terminals send for them. The arrow down is in it twice, because not all terminals agree. The last character of each entry has its highest bit set, so the program knows where it ends.'},
+{t:'Say what has changed',c:'tty_write()',f:'kernel/tty.c',l:[["    for (size_t i = 0; i < size; i++)", "    return size;"]],d:0,m:'k',w:'the kernel, for vi[4]',i:'vi',p:'3 sh waits for its child|4 vi runs',e:{'vi sends':'Esc[2;1H Esc[15;1H Esc[K - /sd/primes.c 2/29 6% Esc[2;1H'},x:'The cursor is one line further down, and the line at the bottom has to say so. That takes 44 characters: go to row 2, go to row 15, erase that row, write the new text, and go back to row 2. For the kernel, it\u2019s just something to print.'},
+{t:'To two places',c:'console_putc()',f:'kernel/console.c',l:[["void console_putc(char c)", "}"]],d:1,m:'k',w:'the kernel, for vi[4]',i:'vi',p:'3 sh waits for its child|4 vi runs',x:'Each character goes to the serial port, too. If a terminal is connected there, it understands the same commands, and shows the same editor. You could even type half of a word here, and the other half there.'},
+{t:'Row 2, column 1',c:'run_command()',f:'kernel/screen.c',l:[["    case 'H':", "    case 'f': move_cursor(escape_number(&parser, 1, 1) - 1, n - 1); break;"]],d:2,m:'k',w:'the kernel, for vi[4]',i:'down',p:'3 sh waits for its child|4 vi runs',e:{'Command':'Esc[2;1H'},x:'The last command brings the cursor to its place. In this language, the first row and the first column are number 1. In the kernel, they are 0. That\u2019s what all these minus ones are for.'},
+{t:'What is a cursor?',c:'draw_cursor()',f:'kernel/screen.c',l:[["static void draw_cursor(bool visible)", "}"]],d:2,m:'k',w:'the kernel, for vi[4]',i:'down',r:[[0,1,1,1],[0,14,22,1]],n:'what is different now',p:'3 sh waits for its child|4 vi runs',x:'It\u2019s the letter in that place, with its two colors swapped. Before something changes, the kernel draws the old place in the normal way again, and afterwards the new one swapped. A program can also hide it, with one more command.'},
+{t:'The same in a window',c:'run_command()',f:'user/terminal.c',l:[["    case 'H':", "    case 'f': move_cursor(escape_number(&parser, 1, 1) - 1, n - 1); break;"]],d:0,m:'u',w:'terminal, if vi runs in a window',i:'window',x:'If you start vi in a window, the terminal from Part 4 gets the same characters. It has the same lines for this command, but draws into its window. To find the commands in the text, both use kernel/escape.c. vi can\u2019t tell the difference.'},
+{t:'And in the shell?',c:'edit()',f:'kernel/tty.c',l:[["    switch (escape_parse(&t->typed_escape, c)) {", "    }"]],d:0,m:'k',w:'the kernel, for sh[3]',i:'left',p:'3 sh runs',x:'The shell wants whole lines, so there the kernel takes care of the keys. The arrows mean nothing to it. But it has to know which characters belong to them, or you would see a [B. For that, it uses the same function again, this time for what you type.'}]},
+
+{id:'crash-in-the-middle',n:'Crash in the middle',s:'Who repairs the terminal?',steps:[
+{t:'Change everything',c:'change_terminal()',f:'user/crash.c',l:[["static void change_terminal(void)", "}"]],d:0,m:'u',w:'crash[5]',i:'crash-other',p:'3 sh waits for its child|5 crash runs',e:{'c_lflag':'0x803b \u2192 0x8030','crash sends':'Esc[?1049h Esc[?25l Esc[31;44m Esc[2J'},x:'You type crash terminal. This program makes mistakes on purpose. First, it behaves like an editor: single keys, nothing shown, not even Ctrl-C. Then another screen without a cursor, red on blue.'},
+{t:'And then this',c:'main()',f:'user/crash.c',l:[["        if (strcmp(how, \"terminal\") == 0)", "        (void)*(volatile int *)address;"]],d:0,m:'u',w:'crash[5]',i:'crash-other',p:'3 sh waits for its child|5 crash runs',e:{'Address':'0x00008000'},x:'An editor would put all of that back before it ends. This program doesn\u2019t get that far. It reads an address that belongs to the kernel.'},
+{t:'The program is gone',c:'handle_program_fault()',f:'kernel/trap.c',l:[["    kprintf(\"\\n%s[%d] was stopped: \", current->name, current->pid);", "    process_end(signal);"]],d:1,m:'k',w:'the kernel, for crash[5]',i:'crash-message',p:'3 sh waits for its child|5 crash ended',x:'As in Part 2, the kernel says what has happened, takes back the memory, and closes the files. But the settings don\u2019t belong to the program. They belong to the terminal, and that is still there. So even the kernel\u2019s own message is red on blue.'},
+{t:'Something is different',c:'restore_terminal()',f:'user/sh.c',l:[["static void restore_terminal(void)", "        return;"]],d:0,m:'u',w:'sh[3]',i:'crash-message',p:'3 sh runs',e:{'c_lflag now':'0x8030','c_lflag before':'0x803b'},x:'The shell learns that a signal has ended its child. That\u2019s a reason to have a look. It asks for the settings, and compares them with the ones that it has kept since it started. They aren\u2019t the same, so somebody has left a mess.'},
+{t:'Forget what was typed',c:'tty_control()',f:'kernel/tty.c',l:[["    case TCSETSF:", "        return copy_from_program(&t->settings, argument, sizeof t->settings);"]],d:1,m:'k',w:'the kernel, for sh[3]',i:'crash-message',p:'3 sh runs',e:{'Request':'0x5404'},x:'The shell puts its own settings back. This request also throws away what has been typed, but not read. Those keys were meant for the program that is gone. In an editor, dd deletes a line. In a shell, who knows?'},
+{t:'And the screen',c:'restore_terminal()',f:'user/sh.c',l:[["    // Leave the other screen, show the cursor, and use normal colors.", "    printf(\"\\033[?1049l\\033[?25h\\033[m\");"]],d:0,m:'u',w:'sh[3]',i:'crash-repaired',p:'3 sh runs',e:{'sh sends':'Esc[?1049l Esc[?25h Esc[m'},x:'There is no way to ask what a program has done to the screen. So the shell sends three commands that do no harm if they weren\u2019t needed: leave the other screen, show the cursor, and use the normal colors. The text from before is back, and so is the prompt.'},
+{t:'The kernel helps itself',c:'screen_take_back()',f:'kernel/screen.c',l:[["void screen_take_back(void)", "}"]],d:0,m:'k',w:'the kernel, alone',i:'crash-repaired',x:'If the kernel itself crashes, there is no shell to clean up. So before its last message, it calls this. The colors are normal again, the cursor is visible, and if a program was using the screen for windows, it has to give it back. You should at least be able to read what went wrong.'}]},
+
+{id:'compile-a-program',n:'Compile a program',s:'Read some files, write another',steps:[
+{t:'Something to compile',c:'is_prime()',f:'user/card/primes.c',l:[["#include <math.h>", "#include <stdlib.h>"],["static int is_prime(int number)", "}"]],d:0,m:'u',w:'sh[3]',i:'tcc-typed',p:'3 sh runs',x:'This file is on the SD card. It uses a square root, and further down, it prints a number with a fraction. How to do either isn\u2019t in the file. The compiler has to find it, and turn everything into instructions for this CPU.'},
+{t:'A program like any other',c:'',f:'Makefile',l:[["# TinyCC, the C compiler that runs on the Pi. Like musl, it is compiled from the original", "\t$(CROSS)gcc $(USER_CFLAGS) -w -Ithird_party/tcc -DONE_SOURCE=1 -c $(TCC)/source/tcc.c -o $@"]],d:0,m:'u',w:'tcc[4]',i:'tcc-typed',p:'3 sh waits for its child|4 tcc runs',e:{'File':'/sd/bin/tcc, 269,856 bytes'},x:'The compiler is TinyCC, by Fabrice Bellard and others. It was itself compiled by GCC, on another computer, like all our programs. The kernel doesn\u2019t know what a compiler is. All it sees is a program that reads some files and writes one.'},
+{t:'Where everything is',c:'',f:'third_party/tcc/config.h',l:[["// Where it finds things. {B} is the first of these. Some headers are in both directories for", "#define CONFIG_TCC_CRTPREFIX        \"/sd/lib\""]],d:0,m:'u',w:'tcc[4]',i:'tcc-typed',p:'3 sh waits for its child|4 tcc runs',x:'A compiler has to know where the headers and the library are. Usually, a script finds that out. We\u2019ve written it down. TinyCC and musl both have a stddef.h, and they didn\u2019t agree whether a wchar_t can be negative. On ARM, it can\u2019t. The C library knows that, so its directory comes first.'},
+{t:'Three lines, nine files',c:'sys_open()',f:'kernel/file_calls.c',l:[["int sys_open(uintptr_t path_address, int flags)", "}"]],d:1,m:'k',w:'the kernel, for tcc[4]',i:'tcc-typed',p:'3 sh waits for its child|4 tcc runs',e:{'Opened':'math.h, features.h, bits/alltypes.h, stdio.h, bits/alltypes.h, stdlib.h, bits/alltypes.h, alloca.h, bits/alltypes.h'},x:'primes.c includes three headers, and those include others. bits/alltypes.h is read four times, because each header wants a few more types from it. For this program of 29 lines, tcc opens a file 16 times.'},
+{t:'Find the missing parts',c:'read()',f:'kernel/fatfs.c',l:[["static int read(struct file *file, void *buffer, size_t size)", "}"]],d:1,m:'k',w:'the kernel, for tcc[4]',i:'tcc-typed',p:'3 sh waits for its child|4 tcc runs',e:{'File':'/sd/lib/libc.a, 2 MB'},x:'printf() and sqrt() are in the C library, a file with more than a thousand small parts. At its start is a list of names. tcc looks up what is missing, jumps to that part, and adds it. That part may need others, so this goes on for a while.'},
+{t:'Write the result',c:'write()',f:'kernel/fatfs.c',l:[["static int write(struct file *file, const void *buffer, size_t size)", "}"]],d:1,m:'k',w:'the kernel, for tcc[4]',i:'tcc-done',r:[[0,13,16,1]],n:'the new file',p:'3 sh waits for its child|4 tcc runs',e:{'File':'/sd/primes, 25,488 bytes'},x:'Now everything has an address, and tcc writes it to a new file. Only a small part of it comes from primes.c. The rest is the C library. In QEMU, all of this takes half a second.'},
+{t:'Is this a program?',c:'header_is_valid()',f:'kernel/elf.c',l:[["static bool header_is_valid(const struct elf_header *header)", "}"]],d:0,m:'k',w:'the kernel, for sh[6]',i:'tcc-done',p:'3 sh waits for its child|6 sh runs',e:{'Magic':'0x7F E L F','Starts at':'0x40000074'},x:'You type ./primes 40. The kernel reads the start of the file, and checks whether it is a program for this kind of CPU. It is. Nobody asks who has made it, or where. A minute ago, this file didn\u2019t exist.'},
+{t:'It runs',c:'main()',f:'user/card/primes.c',l:[["    for (int i = 1; i <= limit; i++) {", "    printf(\"\\n%.1f%% of the numbers up to %d are prime.\\n\", 100.0 * count / limit, limit);"]],d:0,m:'u',w:'primes[6]',i:'primes',r:[[0,12,43,2]],n:'what the program has printed',p:'3 sh waits for its child|6 primes runs',x:'Twelve numbers and a percentage. This program was compiled on the same small computer that runs it. The other one, with GCC, isn\u2019t needed any more.'},
+{t:'Both in one step',c:'run_file()',f:'third_party/tcc/changes.patch',l:[["+/* For -run. The original loads the program into the compiler's own memory and", "+}"],["+static int run_file(const char *path, int argc, char **argv)", "+}"]],d:0,m:'u',w:'tcc, with -run',i:'tcc-run',r:[[0,11,43,3]],n:'compiled and run with one command',x:'With -run, tcc starts the program right away. The original loads it into its own memory and jumps there, but then both have to share one C library, and with ours, they can\u2019t. So our version writes the program to /tmp, starts it from there, waits, and deletes it.'},
+{t:'Instructions that change',c:'sys_cacheflush()',f:'kernel/memory_calls.c',l:[["int sys_cacheflush(uintptr_t start, uintptr_t end, int flags)", "}"]],d:0,m:'k',w:'the kernel, for a program that asks',i:'tcc-run',x:'Some programs do write instructions into their own memory and jump there. The CPU keeps copies of memory in its caches, and has separate ones for instructions. They wouldn\u2019t notice the change. Programs aren\u2019t allowed to do anything about that on this CPU, so there is a system call for it.'},
+{t:'Who compiles the compiler?',c:'test_compiler()',f:'tests/boot_test.py',l:[["    # The compiler can compile itself, and what comes out can do that too.", "    (\"/sd/tcc2 -w -DONE_SOURCE=1 -o /sd/tcc3 /sd/source/tcc.c\", \"\"),"],"        assert len(read(\"tcc2\")) > 100000 and read(\"tcc2\") == read(\"tcc3\")"],d:0,m:'u',w:'your computer, which runs the test in QEMU',i:'tcc-run',x:'It can do that itself. Our test lets tcc compile its own source code, which makes tcc2. Then tcc2 does the same, which makes tcc3. These two are equal, byte by byte. So nothing in them depends on GCC any more.'}]},
+
+{id:'read-the-card-once',n:'Read the card once',s:'Stop waiting for the card',steps:[
+{t:'Slow, but not busy',c:'disk_read()',f:'kernel/fatfs.c',l:[["DRESULT disk_read(BYTE drive, BYTE *buffer, LBA_t block, UINT count)", "}"]],d:0,m:'k',w:'the kernel, for tcc[4]',i:'tcc-typed',p:'3 sh waits for its child|4 tcc runs',e:{'To compile primes.c':'3,571 blocks'},x:'FatFs asks for one block of 512 bytes after the other. While tcc compiles primes.c, it asks 3,571 times. Each of these used to be a conversation with the card, and most of the time went by with waiting for its answers.'},
+{t:'There is only one place',c:'find_place()',f:'kernel/card_cache.c',l:[["static struct place *find_place(uint32_t block)", "}"]],d:1,m:'k',w:'the kernel, for tcc[4]',i:'tcc-typed',p:'3 sh waits for its child|4 tcc runs',e:{'Block':'15709, the start of tcc itself','Group':'15709 / 8 = 1963','Place':'1963 % 4096 = 1963'},x:'Now the kernel remembers what it has read. Eight blocks are a group, and each group has only one place where it can be. That sounds like a restriction, but it means that there\u2019s nothing to search. A division, and the kernel knows where to look.'},
+{t:'It isn\u2019t there yet',c:'load()',f:'kernel/card_cache.c',l:[["static bool load(struct place *place, uint32_t block)", "}"]],d:1,m:'k',w:'the kernel, for tcc[4]',i:'tcc-typed',p:'3 sh waits for its child|4 tcc runs',e:{'Read from the card':'blocks 15704 to 15711'},x:'The place is empty, so the card has to be asked. The kernel reads the whole group, although it only needs one block of it. Files are usually read from start to end, and most of them are in one piece. So the others will probably be next.'},
+{t:'The next ones are free',c:'card_cache_read()',f:'kernel/card_cache.c',l:[["bool card_cache_read(uint32_t block, void *buffer)", "}"]],d:1,m:'k',w:'the kernel, for tcc[4]',i:'tcc-typed',p:'3 sh waits for its child|4 tcc runs',e:{'15710, 15711':'there already','15712':'read, with the seven after it','15713 to 15719':'there already'},x:'And they are. For 15710 and 15711, the kernel only copies 512 bytes from one place in memory to another. Block 15712 is in the next group, and the same starts again.'},
+{t:'The same block, 125 times',c:'read()',f:'kernel/fatfs.c',l:["    FRESULT result = f_lseek(fat_file, file->position);"],d:0,m:'k',w:'the kernel, for tcc[4]',i:'tcc-typed',p:'3 sh waits for its child|4 tcc runs',e:{'Block 148':'125 times','Block 149':'125 times','Block 150':'125 times'},x:'This helps even more. The card has a table that says, for each part of a file, where the next one is. To jump to the middle of libc.a, FatFs follows it step by step. So a few blocks of this table are needed again and again.'},
+{t:'What is left to do',c:'',f:'include/card_cache.h',l:[["// Remembers what is on the SD card. The card is slow, and programs read many things again and", "// compiling. FatFs uses these two functions instead of the driver's."]],d:0,m:'k',w:'the kernel, for tcc[4]',i:'tcc-done',p:'3 sh waits for its child|4 tcc runs',e:{'Asked for':'3,571 blocks','Read':'164 groups','The second time':'nothing'},x:'Only 164 times, a group has to be read from the card. If you compile primes.c again, it isn\u2019t needed at all, except to write the result. In QEMU, compiling Lua took 13 seconds without this, and takes 3 with it. The compiler is still the same. It only waits less.'},
+{t:'Writing doesn\u2019t wait',c:'card_cache_write()',f:'kernel/card_cache.c',l:[["// Writes go to the card right away. If they waited here, they would be lost when someone turns", "bool card_cache_write(uint32_t block, const void *buffer)"],["    bool success = sdcard_write(block, buffer);", "            memcpy(find_contents(place, block), buffer, SDCARD_BLOCK_SIZE);"]],d:0,m:'k',w:'the kernel, for tcc[4]',i:'tcc-done',p:'3 sh waits for its child|4 tcc runs',e:{'Written for primes':'54 blocks'},x:'The kernel could also collect what is written, and save it later. Larger systems do that, and that\u2019s why you have to shut them down. Here, you can just turn off the Pi. So everything goes to the card right away, and the copy in memory is changed, too.'},
+{t:'When the card says no',c:'card_cache_write()',f:'kernel/card_cache.c',l:["            place->is_valid = false; // nobody knows what is on the card now"],d:1,m:'k',w:'the kernel, for tcc[4]',i:'tcc-done',p:'3 sh waits for its child|4 tcc runs',x:'If writing fails, what is on the card? The old block, the new one, or half of each. The kernel can\u2019t know, so it forgets its copy. Whoever asks next gets what is really there. A cache may be slow or empty, but it must never be wrong.'},
+{t:'How to test nothing',c:'sdcard_read()',f:'tests/cache_test.c',l:[["// Tests kernel/card_cache.c on this computer, with a pretend card. The cache must never make a", "// difference, except that the card is used less."],["bool sdcard_read(uint32_t block, void *buffer)", "}"]],d:0,m:'u',w:'your computer, in make test',i:'tcc-done',x:'If the cache works, nobody notices it. So its test runs on your computer, with an array in place of the card. It counts how often that is read, and compares each block with what should be there. And it lets reading and writing fail on purpose.'}]},
+
+{id:'calculate-with-fractions',n:'Use fractions',s:'Registers that only programs use',steps:[
+{t:'A square root',c:'is_prime()',f:'user/card/primes.c',l:["    for (int i = 2; i <= sqrt(number); i++) {"],d:0,m:'u',w:'primes[6]',i:'primes',p:'3 sh waits for its child|6 primes runs',e:{'tcc has made':'vcvt.f64.s32 d0, s0','then':'bl sqrt','and':'vcmpe.f64 d1, d0'},x:'A root is rarely a whole number. The CPU has a unit of its own for fractions, with 16 more registers, d0 to d15. ARM calls it VFP. These instructions make a fraction of number, call sqrt(), and compare the result with i.'},
+{t:'Turn it on',c:'floats_init',f:'arch/floats.S',l:[["floats_init:", "    vmsr    fpexc, r0"]],d:0,m:'k',w:'the kernel, alone',i:'prompt',x:'When the Pi starts, this unit is off, and its instructions don\u2019t exist. Until stage 21, it stayed like that, and GCC did everything with whole numbers instead. TinyCC can\u2019t do that. So the kernel turns the unit on, once, just before it starts the first program.'},
+{t:'Simpler rules',c:'initial_floats',f:'arch/floats.S',l:[["// This CPU can't do everything that the standard for fractions, IEEE 754, asks for. It", "    .fill   16, 8, 0"]],d:1,m:'k',w:'the kernel, alone',i:'prompt',e:{'Status':'0x03000000'},x:'A few calculations are too difficult for this unit, for example with numbers that have more than 300 zeros after the point. It would stop there, and expect the kernel to work out the result. These two bits tell it to use 0 instead. QEMU can do all of them, so there, we can\u2019t see whether this is right.'},
+{t:'A clean start',c:'process_execute()',f:'kernel/process.c',l:["    floats_reset();"],d:0,m:'k',w:'the kernel, for primes[6]',i:'tcc-done',p:'3 sh waits for its child|6 primes runs',e:{'d0 to d15':'0','Status':'0x03000000'},x:'A new program shouldn\u2019t find the numbers of the one before in its registers. So they are all set to 0, and the status to what you\u2019ve just seen.'},
+{t:'The kernel stays away',c:'struct floats',f:'arch/floats.h',l:[["// The floating-point unit, which calculates with fractions. ARM calls it VFP. It has", "// turn, or when a signal makes the program do something else."],["struct floats {", "};"]],d:0,m:'i',w:'the timer interrupt',i:'primes',p:'3 sh waits for its child|6 primes runs',e:{'All of them':'136 bytes'},x:'A hundred times a second, the timer interrupts the program. The kernel saves the normal registers, because it needs them itself. These, it leaves alone. It\u2019s compiled without fractions, so it can\u2019t change them by accident. That saves copying 136 bytes, twice, for each interrupt and each system call.'},
+{t:'Somebody else\u2019s turn',c:'switch_to_next()',f:'kernel/thread.c',l:[["    floats_save(&previous->floats);", "    cpu_switch_stack(&previous->kernel_sp, next->kernel_sp);"]],d:0,m:'k',w:'the kernel, between two threads',i:'floattest-runs',p:'4 floattest waits for the others|5 floattest ready|6 floattest ready|7 floattest runs|8 floattest ready|9 floattest ready|10 floattest ready',e:{'d0 of floattest[6]':'0x138c00025df4','d0 of floattest[7]':'0x07d40000f2ac'},x:'But when the turn goes to another thread, the numbers have to go, too. floattest tests that with six at once, each with numbers of its own. Here, the kernel puts away those of 6, and gets the ones that 7 had when it was interrupted.'},
+{t:'Are they still there?',c:'registers_stay_the_same()',f:'user/floattest.c',l:[["static int registers_stay_the_same(uint32_t start, int loops)", "}"]],d:1,m:'u',w:'floattest[7]',i:'floattest-runs',p:'4 floattest waits for the others|5 floattest ready|6 floattest ready|7 floattest runs|8 floattest ready|9 floattest ready|10 floattest ready',x:'Each of the six does this 20 times: fill all 16 registers, count to a million, and look whether they\u2019re still the same. If the kernel forgot to load them, most of them wouldn\u2019t be. You can try that below.'},
+{t:'A function in between',c:'call_handler()',f:'kernel/signals.c',l:[["    struct floats floats;", "    floats_reset(); // the function doesn't expect unusual settings"]],d:0,m:'k',w:'the kernel, for floattest[4]',i:'floattest-runs',p:'4 floattest runs',e:{'Status before':'0x03800000, round down','Status for the function':'0x03000000'},x:'From Part 3, you know how a signal makes a program call a function in the middle of something else. That function can use fractions as well. So these registers also go to the program\u2019s stack, where Linux has them, and the function starts with the usual settings.'},
+{t:'As if nothing had happened',c:'sys_sigreturn()',f:'kernel/signals.c',l:[["    struct floats floats = { .status = context.floats.status };", "    floats_load(&floats);"]],d:0,m:'k',w:'the kernel, for floattest[4]',i:'floattest-runs',p:'4 floattest runs',e:{'d8':'1.5 \u2192 2.5'},x:'Afterwards, they come back from there. As with the other registers, the program may have changed them in the meantime. floattest does, to make sure that it works: its function turns a 1.5 in d8 into a 2.5.'},
+{t:'Tell the C library',c:'arguments_finish()',f:'kernel/process.c',l:["        FACT_FEATURES, FEATURE_THREAD_POINTER | FEATURE_FLOATS,"],d:0,m:'k',w:'the kernel, for floattest[4]',i:'floattest',p:'4 floattest runs',e:{'Fact 16':'a thread pointer, and floats'},x:'One thing is missing. longjmp() jumps out of several functions at once, and has to put back some registers. musl works on CPUs without this unit, too. So it only does that for d8 to d15 if the kernel says that they exist, in the list of facts from Part 3.'}]},
+
+{id:'grow-a-stack',n:'Grow a stack',s:'A mistake can be a request',steps:[
+{t:'A million bytes',c:'test_stack()',f:'user/posixtest.c',l:["    char memory[1000000];"],d:0,m:'u',w:'posixtest[4]',p:'3 sh waits for its child|4 posixtest runs',k:['The stack of posixtest',FIRST,EARLIER,NOTHING,['0x7ff0bc70','sp'],NOTHING,LIMIT],e:{'sp':'0x7ff0bc70'},x:'This test wants a million bytes for a variable. All that the compiler makes of it is a subtraction: the stack pointer moves down. The kernel hasn\u2019t been asked, and there is no memory behind these addresses yet.'},
+{t:'The first use',c:'trap_handler()',f:'kernel/trap.c',l:[["    } else if (kind == TRAP_DATA_ABORT && process_grow_stack(cpu_data_fault_address())) {", "        // finds out."]],d:0,m:'k',w:'the kernel, for posixtest[4]',p:'3 sh waits for its child|4 posixtest runs',k:['The stack of posixtest',FIRST,EARLIER,NOTHING,['0x7ff0bc70','sp'],['0x7ff0bc6c','pipe() wants to write here',1],NOTHING,LIMIT],e:{'Address':'0x7ff0bc6c','pc':'0x4000fd84, in pipe()'},x:'The test calls pipe(), which starts by saving a register on the stack. There is nothing at that address, so the CPU stops. Before stage 22, this was the end of the program. Now the kernel first asks whether it has to do with the stack.'},
+{t:'Is that the stack?',c:'process_grow_stack()',f:'kernel/process.c',l:[["    if (address < USER_END - USER_STACK_SIZE || address >= USER_END", "        return false;"]],d:1,m:'k',w:'the kernel, for posixtest[4]',p:'3 sh waits for its child|4 posixtest runs',k:['The stack of posixtest',FIRST,EARLIER,NOTHING,['0x7ff0bc70','sp'],['0x7ff0bc6c','pipe() wants to write here',1],NOTHING,LIMIT],e:{'The stack':'0x7f800000 to 0x80000000'},x:'It is, if the address is in the last 8 MB of the program\u2019s memory. There must also be no page yet. If there is one, the CPU must have had another reason to stop, and one more page wouldn\u2019t help.'},
+{t:'One page more',c:'process_grow_stack()',f:'kernel/process.c',l:[["    void *page = page_alloc();", "    return true;"]],d:1,m:'k',w:'the kernel, for posixtest[4]',p:'3 sh waits for its child|4 posixtest runs',k:['The stack of posixtest',FIRST,EARLIER,NOTHING,['0x7ff0b000','a new page',1],NOTHING,LIMIT],e:{'Page':'0x7ff0b000 to 0x7ff0bfff'},x:'The program gets an empty page, and an entry in its page table. It gets only this one. The addresses above it, which the test has skipped, still have nothing behind them. The stack may have holes, as long as nobody looks.'},
+{t:'The same instruction again',c:'trap_handler()',f:'kernel/trap.c',l:[["        // Now there is something. The program goes back to the same instruction, and never", "        // finds out."]],d:0,m:'k',w:'the kernel, for posixtest[4]',p:'3 sh waits for its child|4 posixtest runs',k:['The stack of posixtest',FIRST,EARLIER,NOTHING,['0x7ff0b000','used by pipe()'],NOTHING,LIMIT],e:{'pc':'0x4000fd84, the same','sp':'0x7ff0bc70, the same'},x:'The kernel changes no register. The program goes back to the instruction that has just failed, and this time, it works. That\u2019s only possible because the CPU has left sp as it was. An instruction that was half done couldn\u2019t be repeated.'},
+{t:'The kernel needs it, too',c:'user_can_access()',f:'kernel/user_memory.c',l:[["    for (uintptr_t page = PAGE_ROUND_DOWN(start); page < start + size; page += PAGE_SIZE) {", "    }"]],d:0,m:'k',w:'the kernel, for posixtest[4]',p:'3 sh waits for its child|4 posixtest runs',k:['The stack of posixtest',FIRST,EARLIER,NOTHING,['0x7ff24000','a new page, for six bytes',1],NOTHING,['0x7ff0b000','used by pipe()'],NOTHING,LIMIT],e:{'Address':'0x7ff24320','Size':'6'},x:'Next, read() should put six bytes in the middle of that variable. This time, it\u2019s the kernel that writes, and nobody would help it if it ran into a hole. So before it uses any address from a program, it adds what is missing.'},
+{t:'What is in a new page?',c:'test_stack()',f:'user/posixtest.c',l:["    CHECK(write(fds[1], memory + 200000, 4096) == 4096); // nobody has used that part yet"],d:0,m:'u',w:'posixtest[4]',p:'3 sh waits for its child|4 posixtest runs',k:['The stack of posixtest',FIRST,EARLIER,NOTHING,['0x7ff3c000','two new pages, full of zeros',1],NOTHING,['0x7ff24000','six bytes, and zeros'],NOTHING,['0x7ff0b000','used by pipe()'],NOTHING,LIMIT],e:{'From':'0x7ff3c9c0','Size':'4096'},x:'The test even writes something to a pipe that it has never set. These 4096 bytes start in the middle of a page, so they need two. Both are full of zeros, because the kernel empties each page before it hands it out. Otherwise, you could read here what another program has left.'},
+{t:'Deeper and deeper',c:'use_stack()',f:'user/posixtest.c',l:[["static int use_stack(int kilobytes)", "}"]],d:0,m:'u',w:'posixtest[4]',p:'3 sh waits for its child|4 posixtest runs',e:{'It stops at':'0x7ff0a4e0, 0x7ff09918, 0x7ff08d50, \u2026'},k:['The stack of posixtest',FIRST,['\u2026','pages and holes'],['0x7ff0b000','used by pipe()'],['0x7ff0a000','a new page',1],['0x7ff09000','a new page',1],['0x7ff08000','a new page',1],['\u2026','and so on',1],LIMIT],x:'Usually, a stack grows like this: a function calls itself, and each call needs some room. Here, that\u2019s about 1000 bytes, 3000 times. The program stops for a moment at each new page, and never notices.'},
+{t:'Too deep',c:'child_uses_too_much_stack()',f:'user/posixtest.c',l:[["static int child_uses_too_much_stack(void)", "}"]],d:0,m:'k',w:'the kernel, for posixtest[20]',p:'4 posixtest waits for its child|20 posixtest ended',k:['The stack of a copy of posixtest',FIRST,['\u2026','2047 more pages'],LIMIT,['0x7f7ffc48','too far',1]],e:{'Address':'0x7f7ffc48','Limit':'0x7f800000'},x:'A copy of the program tries it 20,000 times. After 8 MB, the address is below the limit, process_grow_stack() returns false, and the program ends with SIGSEGV. Without a limit, a function that never stops calling itself would take all the memory that there is.'},
+{t:'Less, and more',c:'load_program()',f:'kernel/process.c',l:[["    // The stack starts with the page that the arguments are in.", "        error = -ENOMEM;"]],d:0,m:'k',w:'the kernel, for the next program',p:'3 sh waits for its child',k:['The stack of a new program',FIRST,NOTHING,LIMIT],e:{'Before':'64 KB for everyone','Now':'4 KB, up to 8 MB'},x:'Before, each program got 64 KB. Most needed much less, and Lua needed more. Now all of them start with a single page, and get what they use. The best answer to \u201cHow much will you need?\u201d is to wait and see. Larger systems do that with nearly all memory.'}]},
+
+{id:'run-a-script',n:'Run a script',s:'Lua, Python, and some luck',steps:[
+{t:'A program for a program',c:'place()',f:'user/card/queens.lua',l:[["local function place(column)", "end"]],d:0,m:'u',w:'lua[4]',i:'lua-typed',p:'3 sh waits for its child|4 lua runs',x:'This puts eight queens on a chessboard. lua is a program in C, which reads this file and does what it says. For the kernel, nothing is new. queens.lua is a file, and lua is the program that has opened it.'},
+{t:'How long did that take?',c:'',f:'user/card/queens.lua',l:["print(string.format(\"%d solutions, found in %.2f seconds\", solutions, os.clock()))"],d:0,m:'u',w:'lua[4]',i:'lua-typed',p:'3 sh waits for its child|4 lua runs',x:'os.clock() asks how long the program has kept the CPU busy. That isn\u2019t the time on the wall. While lua waits for something, or while others have their turn, this clock stands still.'},
+{t:'One of several clocks',c:'sys_clock_gettime64()',f:'kernel/time_calls.c',l:[["int sys_clock_gettime64(int clock, uintptr_t result)", "}"]],d:1,m:'k',w:'the kernel, for lua[4]',i:'lua-typed',p:'3 sh waits for its child|4 lua runs',e:{'Clock':'2, for this process'},x:'There is a clock for the time since the Pi was turned on, one for the process, and one for the thread. The last two are sums. Before the kernel returns one, it adds what is still missing.'},
+{t:'Measure when it changes',c:'thread_count_time()',f:'kernel/thread.c',l:[["void thread_count_time(void)", "}"]],d:2,m:'k',w:'the kernel, for lua[4]',i:'queens',r:[[0,13,42,1]],n:'the result',p:'3 sh waits for its child|4 lua runs',x:'The kernel doesn\u2019t have to watch all the time. It only looks at the timer when it switches to another thread, or when somebody asks. Everything since the last look belongs to the thread that has just been running.'},
+{t:'And now Python',c:'count_words()',f:'user/card/words.py',l:[["def count_words(path):", "    return counts"]],d:0,m:'u',w:'micropython[4]',i:'python',p:'3 sh waits for its child|4 micropython runs',x:'MicroPython works in the same way. It can run a file like this one, or what you type at its prompt. Both languages are on the card twice: as a program, and as source code. tcc can make the first from the second.'},
+{t:'Something to start from',c:'random_read()',f:'kernel/devices.c',l:[["// /dev/random never ends. If the hardware has nothing ready, this waits.", "}"]],d:0,m:'k',w:'the kernel, for micropython[4]',i:'python',p:'3 sh waits for its child|4 micropython runs',e:{'File':'/dev/random','Read':'4 bytes, 0x08e76203'},x:'You type import random. MicroPython calculates its random numbers, each one from the one before. If the first was always the same, so would be all others. So it reads that one from /dev/random. It looks like a file, but it never ends.'},
+{t:'Numbers from noise',c:'random_get()',f:'board/random.c',l:[["// The first numbers after it is turned on are less random, so it throws away this many.", "}"],["bool random_get(uint32_t *number)", "}"]],d:1,m:'k',w:'the kernel, for micropython[4]',i:'dice',r:[[0,13,4,1]],n:'a throw of the dice',p:'3 sh waits for its child|4 micropython runs',e:{'Thrown away':'262,144 numbers'},x:'A computer does what it\u2019s told, so it can\u2019t think of a number. But the Pi has hardware that listens to electrical noise and turns it into bits. Right after it\u2019s turned on, they aren\u2019t random enough, so it throws the first ones away.'},
+{t:'Wait for nothing',c:'sys_select()',f:'kernel/poll.c',l:[["int sys_select(int count, uintptr_t readable, uintptr_t writable, uintptr_t unusual,", "}"]],d:0,m:'k',w:'the kernel, for micropython[4]',i:'sleep',r:[[0,13,19,1]],n:'what you have typed',p:'3 sh waits for its child|4 micropython runs',e:{'count':'0','Until':'0.5 s from now'},x:'time.sleep(0.5) arrives here, in a function that is for something else. select() waits until one of several files is ready, or until the time is over. MicroPython asks for no files at all. Then only the time is left, and that\u2019s an old way to sleep.'},
+{t:'Old words, same meaning',c:'select()',f:'kernel/poll.c',l:[["    struct poll_request requests[MAX_FDS];", "    int result = wait_for_files(requests, MAX_FDS, end);"]],d:1,m:'k',w:'the kernel, for micropython[4]',i:'sleep',p:'3 sh waits for its child|4 micropython waits for the time',x:'select() is older than poll(). It gets its files as the bits of a number, and poll() as a list. So the kernel translates the one into the other, and then waits in the same function as vi in the first journey.'},
+{t:'What we don\u2019t have',c:'',f:'third_party/micropython/variant/mpconfigvariant.h',l:[["// Finding out what is in the CPU's registers, and jumping out of functions when something goes", "#define MICROPY_EMIT_ARM (0)"]],d:0,m:'u',w:'the compiler, when it builds MicroPython',i:'sleep',x:'Programs that run on many systems have a file like this one, where you say what yours can\u2019t do. MicroPython could turn Python into instructions for the CPU, for example. We\u2019ve turned that off. Everything else that it needed is what these journeys were about.'}]}];
+function mark(where,list){where.innerHTML=list.map(([x,y,w,h])=>`<i style="left:${x*2}%;top:${y/.15}%;width:${w*2}%;height:${h/.15}%"></i>`).join('')}
+function drawPanel(s){
+ [...$('mode').children].forEach((e,i)=>e.className='ukiz'[i]==s.m?'on':'');
+ $('who').textContent='Running: '+s.w;
+ $('frame').hidden=!!s.k;$('words').hidden=!s.k; // the picture of memory takes the place of the screen
+ if(s.k){$('words').innerHTML=s.k.slice(1).map(([a,b,isNew])=>`<tr${isNew?' class="new"':''}><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join('');$('legend').textContent=s.k[0]}
+ else{
+  const img=$('shot');if(img.dataset.name!=s.i){img.dataset.name=s.i;img.src=PICTURES[s.i];img.alt=ALT[s.i]}
+  mark($('marks'),s.r||[]);$('legend').textContent=s.r?'In red: '+s.n:'';
+ }
+ const P=(s.p||'').split('|').filter(Boolean);
+ $('plist').hidden=!P.length;$('pname').textContent=P.length>3?'Threads and processes that matter here':'Processes that matter here';
+ $('procs').innerHTML=P.map(p=>{const[pid,name,...state]=p.split(' ');return`<li class="${state[0]=='runs'?'run':state[0]=='ready'?'':'off'}"><b>${esc(name)}[${pid}]</b><span>${esc(state.join(' '))}</span></li>`}).join('');
+ $('extra').innerHTML=Object.entries(s.e||{}).map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
+}
+$('pic').src=PICTURES.steer;
+/*TOUR*/
+// A text screen. feed() does what escape_parse() in kernel/escape.c and screen_putc() in
+// kernel/screen.c do, and returns 'text', 'more' or 'done'.
+const COLUMNS=50,ROWS=15,BRIGHT=8,ESC='\x1b';
+const COLORS=[...D.src['kernel/escape.c'].split('escape_colors[16] = {')[1].split('}')[0].matchAll(/0x([0-9A-F]{6})/g)].map(m=>parseInt(m[1],16));
+const NORMAL={foreground:7,background:0,bold:false,inverted:false};
+const NAMES=['black','red','green','yellow','blue','magenta','cyan','white'];
+const limit=(n,end)=>Math.max(0,Math.min(end-1,n));
+function pack(s){const f=s.foreground|(s.bold?BRIGHT:0);return s.inverted?s.background|f<<4:f|s.background<<4}
+function nearest(r,g,b){const m=Math.max(r,g,b),l=m>>1;return m<60?0:(r>l?1:0)|(g>l?2:0)|(b>l?4:0)|(m>200?BRIGHT:0)}
+function otherColor(n){ // for 38 and 48: the color, or null, and how many numbers belong to it
+ if(n.length>=3&&n[1]==5){const c=n[2]&255,d=c-16,q=Math.trunc;
+  return[c<16?c:c<232?nearest(q(d/36)*51,q(d/6)%6*51,d%6*51):c<236?0:c<244?8:c<252?7:15,3]}
+ if(n.length>=5&&n[1]==2)return[nearest(n[2],n[3],n[4]),5];
+ return[null,n.length];
+}
+class Screen{
+ constructor(){
+  this.cells=Array.from({length:ROWS},()=>Array.from({length:COLUMNS},()=>[' ',7]));
+  this.column=this.row=this.savedColumn=this.savedRow=0;this.isOther=false;this.reset();
+ }
+ reset(){this.state='text';this.numbers=[];this.isPrivate=this.isShort=false;this.command='';this.style={...NORMAL};this.top=0;this.bottom=ROWS-1;this.isHidden=false}
+ parse(c){
+  if(c==ESC){this.numbers=[];this.isPrivate=this.isShort=false;this.command='';this.state='escape';return'more'}
+  const n=this.numbers;
+  switch(this.state){
+  case'escape':
+   this.state=c=='['?'numbers':c==']'?'title':'()#'.includes(c)?'skip':'text';
+   if(this.state!='text')return'more';
+   this.isShort=true;this.command=c;return'done';
+  case'numbers':
+   if(c>='0'&&c<='9'){if(!n.length)n.push(0);if(n[n.length-1]<1000)n[n.length-1]=n[n.length-1]*10+ +c}
+   else if(c==';'){if(!n.length)n.push(0);if(n.length<8)n.push(0)}
+   else if(c=='?')this.isPrivate=true;
+   else if(c>='@'&&c<='~'){this.state='text';this.command=c;return'done'}
+   else if(c<' '){this.state='text';return'text'}
+   return'more';
+  case'skip':this.state='text';return'more';
+  case'title':if(c=='\x07')this.state='text';return'more';
+  default:return'text';
+  }
+ }
+ number(i,other){return this.numbers[i]||other}
+ empty(){return[' ',7|this.style.background<<4]}
+ erase(row,from,to){for(let i=from;i<to;i++)this.cells[row][i]=this.empty()}
+ eraseRows(from,to){for(let i=from;i<to;i++)this.erase(i,0,COLUMNS)}
+ moveUp(first,last,count){count=Math.min(count,last-first+1);this.cells.splice(last+1,0,...this.cells.splice(first,count));this.eraseRows(last+1-count,last+1)}
+ moveDown(first,last,count){count=Math.min(count,last-first+1);this.cells.splice(first,0,...this.cells.splice(last+1-count,count));this.eraseRows(first,first+count)}
+ newLine(){this.column=0;if(this.row==this.bottom)this.moveUp(this.top,this.bottom,1);else if(this.row+1<ROWS)this.row++}
+ put(c){if(this.column==COLUMNS)this.newLine();this.cells[this.row][this.column++]=[c,pack(this.style)]}
+ moveTo(column,row){this.column=limit(column,COLUMNS);this.row=limit(row,ROWS)}
+ switchTo(other){
+  if(other==this.isOther)return;this.isOther=other;
+  if(other){this.before=[this.cells.map(r=>r.slice()),this.column,this.row];this.eraseRows(0,ROWS)}
+  else[this.cells,this.column,this.row]=[this.before[0].map(r=>r.slice()),this.before[1],this.before[2]];
+ }
+ changeStyle(){
+  const N=this.numbers,s=this.style;if(!N.length)Object.assign(s,NORMAL);
+  for(let i=0;i<N.length;i++){const n=N[i];
+   if(n==0)Object.assign(s,NORMAL);
+   else if(n==1||n==22)s.bold=n==1;
+   else if(n==7||n==27)s.inverted=n==7;
+   else if(n>=30&&n<=37)s.foreground=n-30;
+   else if(n>=40&&n<=47)s.background=n-40;
+   else if(n>=90&&n<=97)s.foreground=n-90+BRIGHT;
+   else if(n>=100&&n<=107)s.background=n-100+BRIGHT;
+   else if(n==39)s.foreground=7;
+   else if(n==49)s.background=0;
+   else if(n==38||n==48){const[c,used]=otherColor(N.slice(i));if(c!=null)s[n==38?'foreground':'background']=c;i+=used-1}}
+ }
+ runShort(){
+  const column=this.column;
+  switch(this.command){
+  case'7':this.savedColumn=column;this.savedRow=this.row;break;
+  case'8':this.moveTo(this.savedColumn,this.savedRow);break;
+  case'D':case'E':this.newLine();if(this.command=='D')this.column=column;break;
+  case'M':if(this.row==this.top)this.moveDown(this.top,this.bottom,1);else if(this.row>0)this.row--;break;
+  case'c':this.switchTo(false);this.reset();this.eraseRows(0,ROWS);this.moveTo(0,0)}
+ }
+ run(){
+  const c=this.command,on=c=='h';
+  if(this.isShort)return this.runShort();
+  if(this.isPrivate){const n=this.numbers[0];if(!'hl'.includes(c))return;if(n==25)this.isHidden=!on;else if(n==1049||n==47)this.switchTo(on);return}
+  if(c=='m')return this.changeStyle();
+  this.column=limit(this.column,COLUMNS);
+  const x=this.column,y=this.row,line=this.cells[y];let n=this.number(0,1);const count=Math.min(COLUMNS-x,n);
+  switch(c){
+  case'A':this.moveTo(x,y-n);break;
+  case'B':this.moveTo(x,y+n);break;
+  case'C':this.moveTo(x+n,y);break;
+  case'D':this.moveTo(x-n,y);break;
+  case'E':this.moveTo(0,y+n);break;
+  case'F':this.moveTo(0,y-n);break;
+  case'G':this.moveTo(n-1,y);break;
+  case'd':this.moveTo(x,n-1);break;
+  case'H':case'f':this.moveTo(this.number(1,1)-1,n-1);break;
+  case'J':n=this.number(0,0);if(n!=1)this.erase(y,n==0?x:0,COLUMNS);else this.erase(y,0,x+1);this.eraseRows(n==0?y+1:0,n==1?y:ROWS);break;
+  case'K':n=this.number(0,0);this.erase(y,n==0?x:0,n==1?x+1:COLUMNS);break;
+  case'X':this.erase(y,x,x+count);break;
+  case'P':line.splice(x,count);line.push(...Array.from({length:count},()=>this.empty()));break;
+  case'@':line.splice(x,0,...Array.from({length:count},()=>this.empty()));line.length=COLUMNS;break;
+  case'L':case'M':if(y<this.top||y>this.bottom)break;this[c=='L'?'moveDown':'moveUp'](y,this.bottom,n);this.column=0;break;
+  case'S':this.moveUp(this.top,this.bottom,n);break;
+  case'T':this.moveDown(this.top,this.bottom,n);break;
+  case'r':{const first=limit(n-1,ROWS),last=limit(this.number(1,ROWS)-1,ROWS);if(first<last){this.top=first;this.bottom=last;this.moveTo(0,0)}break}
+  case's':this.savedColumn=x;this.savedRow=y;break;
+  case'u':this.moveTo(this.savedColumn,this.savedRow)}
+ }
+ feed(c){
+  const result=this.parse(c);
+  if(result=='done')this.run();
+  if(result!='text')return result;
+  if(c=='\n')this.newLine();
+  else if(c=='\r')this.column=0;
+  else if(c=='\b')this.column=Math.max(0,this.column-1);
+  else if(c=='\t')do this.put(' ');while(this.column%8&&this.column<COLUMNS);
+  else if(c!='\x07')this.put(c>=' '&&c<='~'?c:'?');
+  return result;
+ }
+}
+const VI='\x1b[?1049h\x1b[H\x1b[J\x1b[1;1H\x1b[36m// A program to compile on the Pi: "tcc -o primes \x1b[m\x1b[2;1H\x1b[36m// Or in one step: "tcc -run primes.c 100".\x1b[m\x1b[4;1H\x1b[94m#include\x1b[m \x1b[32m<math.h>\x1b[m\x1b[5;1H\x1b[94m#include\x1b[m \x1b[32m<stdio.h>\x1b[m\x1b[6;1H\x1b[94m#include\x1b[m \x1b[32m<stdlib.h>\x1b[m\x1b[8;1H\x1b[33mstatic\x1b[m \x1b[33mint\x1b[m is_prime(\x1b[33mint\x1b[m number)\x1b[9;1H{\x1b[10;5H\x1b[33mfor\x1b[m (\x1b[33mint\x1b[m i = \x1b[35m2\x1b[m; i <= sqrt(number); i++) {\x1b[11;9H\x1b[33mif\x1b[m (number % i == \x1b[35m0\x1b[m)\x1b[12;13H\x1b[33mreturn\x1b[m \x1b[35m0\x1b[m;\x1b[13;5H}\x1b[14;5H\x1b[33mreturn\x1b[m number > \x1b[35m1\x1b[m;\x1b[1;1H\x1b[15;1H\x1b[K- /sd/primes.c 1/29 3%\x1b[1;1H';
+const SAMPLES=[
+ ['vi opens a file',VI],
+ ['Colors','plain \x1b[31mred \x1b[1mbright red \x1b[7minverted\x1b[m plain\n\x1b[30;43m black on yellow \x1b[m'],
+ ['Moving around','one\x1b[5;10Htwo\x1b[2Athree\x1b[12Dfour\x1b[99;99H.'],
+ ['A counter','Loading:   5%\x1b[3D 42%\x1b[4D100%\r\x1b[KDone.'],
+ ['Another screen','Some text.\x1b[?1049h\x1b[8;18HAnother screen\x1b[?25l\x1b[?1049l\x1b[?25h It is back.']];
+let sample=0,sent=SAMPLES[0][1],now=0,pieces=[];
+const place=s=>`row ${s.row+1}, column ${Math.min(s.column,COLUMNS-1)+1}`;
+const visible=c=>c==ESC?'Esc':c=='\n'?'\u21b5':c=='\r'?'\\r':c;
+const many=(n,what)=>n==1?`one ${what}`:`${n} ${what}s`;
+function colorName(n){return(n&BRIGHT?'bright ':'')+NAMES[n&7]}
+function explain(s){ // what the command has done that has just run
+ const c=s.command,n=s.number(0,1),n0=s.number(0,0);
+ if(s.isShort)return{7:'Remembers where the cursor is.',8:'Brings the cursor back to the place that was remembered.',D:'Moves the cursor down. At the bottom, everything scrolls.',E:'Starts a new line.',M:'Moves the cursor up. At the top, everything scrolls.',c:'Starts over: an empty screen, and everything back to normal.'}[c]||'Our kernel doesn\u2019t know this command, and ignores it.';
+ if(s.isPrivate){const on=c=='h',p=s.numbers[0];
+  if(!'hl'.includes(c)||![25,47,1049].includes(p))return'Our kernel doesn\u2019t know this command, and ignores it.';
+  return p==25?(on?'Shows the cursor.':'Hides the cursor.'):on?'Goes to the other screen, which is empty. What was here before is kept.':'Goes back to the first screen, and everything that was on it.'}
+ if(c=='m'){const t=s.style,f=t.foreground|(t.bold?BRIGHT:0);
+  return pack(t)==7?'Back to normal colors.':`From now on, text is ${t.inverted?colorName(t.background)+' on '+colorName(f)+', because the two are swapped':colorName(f)+(t.background?' on '+colorName(t.background):'')}.`}
+ return{A:`Moves the cursor up by ${n}, to ${place(s)}.`,B:`Moves the cursor down by ${n}, to ${place(s)}.`,C:`Moves the cursor right by ${n}, to ${place(s)}.`,D:`Moves the cursor left by ${n}, to ${place(s)}.`,
+  E:`Moves the cursor to ${place(s)}.`,F:`Moves the cursor to ${place(s)}.`,G:`Moves the cursor to ${place(s)}.`,d:`Moves the cursor to ${place(s)}.`,H:`Moves the cursor to ${place(s)}.`+(n>ROWS||s.number(1,1)>COLUMNS?' That\u2019s as far as it goes.':''),f:`Moves the cursor to ${place(s)}.`,
+  J:['Erases everything from the cursor to the end of the screen.','Erases everything from the start of the screen to the cursor.'][n0]||'Erases the whole screen.',
+  K:['Erases the rest of the row.','Erases the row up to the cursor.'][n0]||'Erases the whole row.',
+  X:`Erases ${many(n,'character')}.`,P:`Takes out ${many(n,'character')}. The rest of the row moves left.`,'@':`Makes room for ${many(n,'character')}.`,
+  L:`Makes room for ${many(n,'row')}.`,M:`Takes out ${many(n,'row')}.`,S:`Moves everything up by ${n}.`,T:`Moves everything down by ${n}.`,
+  r:`Only the rows from ${s.top+1} to ${s.bottom+1} scroll from now on.`,s:'Remembers where the cursor is.',u:'Brings the cursor back to the place that was remembered.'}[c]||'Our kernel doesn\u2019t know this command, and ignores it.';
+}
+function verdict(s,c,result,before){
+ if(!c)return'Nothing has been sent yet. Click \u201cNext character\u201d.';
+ if(result=='done')return explain(s);
+ if(result=='text')return c=='\n'?`A new line. The cursor goes to ${place(s)}.`:c=='\r'?'Back to the start of the row.':c==' '?`A space, for ${before}.`:`\u201c${c}\u201d is text. It goes to ${before}.`;
+ if(c==ESC)return'An Escape. From here on, nothing is text until the command is complete.';
+ if(s.state=='title')return'This would be the title of a window. The text screen has none.';
+ if(c=='[')return'Now numbers can follow, and then a letter.';
+ if(c=='?')return'A question mark: this command isn\u2019t from the standard. A company that made terminals has added it.';
+ if(c==';')return'That was one number. Here comes another.';
+ if(c>='0'&&c<='9')return`A digit. So far, the number is ${s.numbers[s.numbers.length-1]}.`;
+ return'This belongs to the command, but means nothing to our kernel.';
+}
+const glyphs=[...D.font].map(g=>g.match(/../g).map(b=>parseInt(b,16)));
+const small=document.createElement('canvas');small.width=400;small.height=240;
+const smallCtx=small.getContext('2d'),image=smallCtx.createImageData(400,240),pixels=new Uint32Array(image.data.buffer);
+const ctx=$('cells').getContext('2d');ctx.imageSmoothingEnabled=false; // twice the size, with sharp edges
+const swap=c=>(0xFF000000|(c&255)<<16|c&0xFF00|c>>16)>>>0; // the canvas wants red first
+function draw(s){
+ s.cells.forEach((line,y)=>line.forEach(([c,colors],x)=>{
+  if(!s.isHidden&&y==s.row&&x==s.column)colors=colors>>4|(colors&15)<<4;
+  const on=swap(COLORS[colors&15]),off=swap(COLORS[colors>>4]),g=glyphs[c.charCodeAt()-32];
+  for(let v=0;v<16;v++)for(let u=0;u<8;u++)pixels[(y*16+v)*400+x*8+u]=g[v]&128>>u?on:off}));
+ smallCtx.putImageData(image,0,0);ctx.drawImage(small,0,0,800,480);
+}
+// Cuts what is sent into commands and text, as [start, end, is it a command].
+function cut(){
+ const s=new Screen;pieces=[];let start=0,inside=false;
+ for(let i=0;i<sent.length;i++){
+  if(sent[i]==ESC&&!inside){if(i>start)pieces.push([start,i,false]);start=i;inside=true}
+  const r=s.feed(sent[i]);if(r=='done'||(r=='more'&&s.state=='text')){pieces.push([start,i+1,true]);start=i+1;inside=false}else if(r=='text')inside=false}
+ if(start<sent.length)pieces.push([start,sent.length,inside]);
+}
+function update(){
+ const s=new Screen;let result='',before='';
+ for(let i=0;i<now;i++){if(s.column==COLUMNS)before=`row ${Math.min(s.row+2,ROWS)}, column 1`;else before=place(s);result=s.feed(sent[i])}
+ draw(s);
+ $('place').max=sent.length;$('place').value=now;$('place').setAttribute('aria-valuetext',`${now} of ${sent.length} characters`);
+ $('one').disabled=$('piece').disabled=$('all').disabled=now==sent.length;$('none').disabled=!now;
+ const state={text:'text',escape:'after Esc',numbers:'numbers',skip:'skip one',title:'title'}[s.state];
+ $('bits').innerHTML=[[state,'what it expects next'],[s.state=='numbers'||result=='done'?s.numbers.join(' ; ')||'\u2013':'\u2013','the numbers of the command'],[place(s).replace(/row |column /g,''),'row and column of the cursor'],[`${now} of ${sent.length}`,'characters sent']].map(([b,t])=>`<div><b>${b}</b><span>${t}</span></div>`).join('');
+ $('verdict').textContent=verdict(s,sent[now-1],result,before);
+ $('samples').innerHTML=SAMPLES.map(([n],i)=>`<button data-i="${i}" aria-pressed="${i==sample}">${n}</button>`).join('');
+ const box=$('stream');
+ box.innerHTML=pieces.map(([a,b,command])=>{const part=(from,to,past)=>from<to?`<span class="${command?'cmd ':''}${past?'past':''}">${esc([...sent.slice(from,to)].map(visible).join(''))}</span>`:'';
+  const at=now-1;return at>=a&&at<b?part(a,at,true)+`<span class="now">${esc(visible(sent[at]))}</span>`+part(at+1,b,false):part(a,b,b<=at)}).join('');
+ const mark=box.querySelector('.now');box.scrollTop=mark?mark.offsetTop-box.clientHeight/2:0;
+}
+function send(text,which,upTo){sample=which;sent=text;now=upTo;cut();update()}
+$('samples').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i;$('own').value='';send(SAMPLES[i][1],i,0);$('samples').children[i].focus({preventScroll:true})};
+$('own').oninput=()=>{const t=$('own').value.replace(/\\e/g,ESC).replace(/\\n/g,'\n').replace(/[^\x1b\n -~]/g,'?');if(t)send(t,-1,t.length);else send(SAMPLES[0][1],0,0)};
+$('place').oninput=()=>{now=+$('place').value;update()};
+$('one').onclick=()=>{now++;update()};
+$('piece').onclick=()=>{now=pieces.find(p=>p[1]>now)[1];update()};
+$('all').onclick=()=>{now=sent.length;update()};
+$('none').onclick=()=>{now=0;update()};
+send(VI,0,pieces.length?0:VI.indexOf('<math.h>')+8);
+route();
+}</script>
+</body>
+</html>
