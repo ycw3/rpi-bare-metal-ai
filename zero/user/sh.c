@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 
 #define LINE_SIZE     256
@@ -27,6 +28,7 @@ static char PIPE[] = "|", INPUT[] = "<", OUTPUT[] = ">", APPEND[] = ">>",
             BACKGROUND[] = "&", NEXT[] = ";";
 
 static int interactive;
+static struct termios settings; // of the terminal, when the shell started
 static int last_result;
 
 // Reading and splitting lines
@@ -192,6 +194,18 @@ static void run_in_child(struct command *command)
     _exit(127);
 }
 
+// Editors and the like change how the terminal works, and put it back when they end. If one of
+// them was stopped, nobody has done that.
+static void restore_terminal(void)
+{
+    struct termios now;
+    if (tcgetattr(0, &now) < 0 || now.c_lflag == settings.c_lflag)
+        return;
+    tcsetattr(0, TCSAFLUSH, &settings);
+    // Leave the other screen, show the cursor, and use normal colors.
+    printf("\033[?1049l\033[?25h\033[m");
+}
+
 // Runs commands at the same time, each one's output connected to the next one's input.
 static void run_pipeline(struct command *commands, int count, int background)
 {
@@ -264,7 +278,11 @@ static void run_pipeline(struct command *commands, int count, int background)
     // result is that of the last one.
     for (int i = 0; i < started; i++) {
         int status;
-        if (waitpid(pids[i], &status, 0) < 0 || i + 1 < started)
+        if (waitpid(pids[i], &status, 0) < 0)
+            continue;
+        if (WIFSIGNALED(status) && interactive)
+            restore_terminal();
+        if (i + 1 < started)
             continue;
         last_result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
         if (WIFSIGNALED(status) && WTERMSIG(status) == SIGINT)
@@ -374,6 +392,7 @@ int main(int argc, char **argv)
         signal(SIGINT, SIG_IGN); // Ctrl-C is for the command, not for us
         setpgid(0, 0);
         tcsetpgrp(0, getpid());
+        tcgetattr(0, &settings);
     }
     for (;;) {
         if (interactive)

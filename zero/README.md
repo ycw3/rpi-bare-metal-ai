@@ -2,9 +2,9 @@
 
 A small Unix-like system: a shell, pipes, files in memory and on the SD card, and
 programs written in ordinary C, each in memory of its own. They use musl, a C library made
-for Linux, unchanged. It also has windows, in the style of 1992, and a C compiler, Lua and
-MicroPython, so you can write programs on the Pi itself. The system uses the HDMI screen, a USB
-keyboard and mouse, and the serial port.
+for Linux, unchanged. It also has windows, in the style of 1992, and an editor, a C compiler, Lua
+and MicroPython, so you can write programs on the Pi itself. The system uses the HDMI screen, a
+USB keyboard and mouse, and the serial port.
 
 - [STAGES.md](STAGES.md) explains how it was built, step by step, and what is missing.
 - The code walkthrough shows how it works, one step at a time, with the source beside it:
@@ -52,8 +52,8 @@ You can type in the terminal, which is the serial port, or in the QEMU window, w
 a USB keyboard and mouse. Click in the window to give it the mouse. QEMU shows the keys that
 give it back in the window's title.
 
-QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`, the C
-compiler, Lua and MicroPython. It keeps its contents from one run to the next, except that
+QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`, the editor,
+the C compiler, Lua and MicroPython. It keeps its contents from one run to the next, except that
 `make` replaces the files that came from here when they have changed. Delete it to start over.
 
 ### Windows
@@ -84,6 +84,9 @@ lua /sd/queens.lua
 micropython /sd/words.py /sd/readme.txt
 ```
 
+Both have a prompt for one line at a time. In MicroPython, the arrow keys bring back what you
+typed before, and Tab completes names.
+
 `import` finds modules in the directory of the program and in `/sd/lib/micropython`. Python
 programs get 1 MB of memory. For more, use `micropython -X heapsize=16M`.
 
@@ -96,9 +99,35 @@ tcc -o primes primes.c
 ./primes 100
 ```
 
-`tcc -run primes.c 100` does both at once. To write a program of your own, type `win`, and use
-Notepad and the Terminal. If you put it in `/sd/bin`, its name becomes a command. What is
-only in memory, such as everything in `/tmp`, is gone when you turn off the Pi.
+`tcc -run primes.c 100` does both at once. If you put a program in `/sd/bin`, its name becomes a
+command. What is only in memory, such as everything in `/tmp`, is gone when you turn off the Pi.
+
+### Editing files
+
+`vi` is an editor for the terminal, with colors for C, Lua and Python. There is also Notepad, if
+you use the windows.
+
+```bash
+vi /sd/primes.c
+```
+
+In `vi`, most keys are commands. To type text, press `i` first, and Escape when you are done:
+
+| Keys | What they do |
+|---|---|
+| `i`, `o` | Type text here, or in a new line below. Escape ends that |
+| Arrow keys, `0`, `$`, `w`, `G`, `gg` | Go to the start or end of the line, the next word, the end or start of the file |
+| `x`, `dd`, `yy`, `p` | Delete a character or a line, copy a line, and paste below |
+| `u`, `.` | Undo, and repeat the last change |
+| `/text`, `n` | Search, and find the next one |
+| `:%s/old/new/g` | Replace everywhere |
+| `:w`, `:q`, `:wq`, `:q!` | Save, leave, both, or leave without saving |
+| `:!tcc -run %` | Run the file. `%` is its name. For the others, `:!lua %` or `:!micropython %` |
+
+The settings are in `/sd/.exrc`: new lines are indented like the one before, and the Tab key adds
+spaces, up to a multiple of 4. For Makefiles, which need real tabs, use `:set noexpandtab`.
+
+### Compiling more on the Pi
 
 The library for programs with windows isn't on the card, so those still have to be compiled on
 your computer.
@@ -111,12 +140,12 @@ tcc @compile.txt
 ./lua
 ```
 
-The same works in `/sd/micropython`, which makes `./micropython`.
+The same works in `/sd/micropython`, which makes `./micropython`, and in `/sd/vi`.
 
 `@compile.txt` means "the rest of the command is in this file". It has the options and the names
 of all source files, which would be too long for a line in the shell. `make` writes these files
-when it collects what goes on the card, so you'll find them in `build/card/lua/` and
-`build/card/micropython/`, but not in this repository. To see one on the Pi, type
+when it collects what goes on the card, so you'll find them in directories such as
+`build/card/lua/`, but not in this repository. To see one on the Pi, type
 `cat compile.txt`.
 
 ## Run on a real Zero W
@@ -164,6 +193,11 @@ Then open it at 115200 baud. On a Mac, `ls /dev/cu.*` shows its name:
 screen /dev/cu.usbserial-0001 115200
 ```
 
+The Pi can't know how large the window on your computer is. For programs that use all of it, such
+as `vi`, it assumes the size of its own screen. If that looks wrong, type `resize`, which asks your
+terminal for its size. This also helps in `make run`, whose screen has 160 columns and 45 rows.
+`resize 0 0` goes back to the Pi's screen.
+
 ## Layout
 
 | Path | Contents |
@@ -179,7 +213,7 @@ screen /dev/cu.usbserial-0001 115200
 | `user/win/` | The window server, which puts the windows of all programs on the screen |
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
-| `third_party/` | FatFs, for the SD card's filesystem, musl, the C library for programs, and TinyCC, Lua and MicroPython, which run on the Pi |
+| `third_party/` | FatFs, for the SD card's filesystem, musl, the C library for programs, and TinyCC, Lua, MicroPython and `vi`, which run on the Pi |
 | `docs/` | The code walkthrough: its four pages, what they share, and the script that builds them |
 | `tests/` | The tests: `boot_test.py` and `gui_test.py` run the system in QEMU, the others run on your computer |
 

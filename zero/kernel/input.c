@@ -1,6 +1,7 @@
 #include "input.h"
 
 #include "arch/cpu.h"
+#include "escape.h"
 #include "kerrno.h"
 #include "poll.h"
 #include "thread.h"
@@ -26,8 +27,13 @@ static void add(struct input_event event)
 void input_key(uint8_t key, uint8_t modifiers, char character, bool is_down)
 {
     if (!is_open) {
-        if (is_down && character)
+        const char *escape = escape_for_key(key);
+        if (is_down && escape) {
+            while (*escape)
+                tty_key_typed(&console, *escape++);
+        } else if (is_down && character) {
             tty_key_typed(&console, character);
+        }
         return;
     }
     add((struct input_event){

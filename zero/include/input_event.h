@@ -42,6 +42,7 @@ struct input_event {
 #define KEY_F1             0x3A
 #define KEY_F4             0x3D
 #define KEY_F10            0x43
+#define KEY_INSERT         0x49
 #define KEY_HOME           0x4A
 #define KEY_PAGE_UP        0x4B
 #define KEY_DELETE         0x4C

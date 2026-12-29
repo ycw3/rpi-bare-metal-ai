@@ -570,6 +570,38 @@ change `PLACES` to 16. How small can the cache be, and still help?
 least as much as in QEMU. The random number generator throws away its first numbers, so the
 first program that wants some may have to wait for a moment.
 
+## Stage 24: an editor
+
+**What it adds.** `vi` edits files in the terminal, with colors for C, Lua and Python. For that,
+programs can ask for single keys instead of lines, and the text screen understands the commands
+that move the cursor, clear parts of the screen and change colors. The Terminal in a window does,
+too.
+
+**Read it in this order**
+
+1. `include/escape.h`: how programs and terminals talk to each other.
+2. `escape_parse()` in `kernel/escape.c`: finding the commands in the middle of the text.
+3. `run_command()` in `kernel/screen.c`, and `run_command()` in `user/terminal.c`: two screens that
+   do the same, one in the kernel and one in a program.
+4. `read_keys()` in `kernel/tty.c`, and `edit()` in the same file: with and without the kernel's
+   help.
+5. `restore_terminal()` in `user/sh.c`: cleaning up after programs that crash.
+6. `third_party/busybox/support.c`: what a program from somewhere else needs to feel at home.
+7. `third_party/busybox/highlight.c`: colors for programs, without understanding them.
+
+**The idea to take away.** Everything goes through the same line of characters: text, colors, and
+where the cursor goes. In the other direction, so do all keys. That is why `vi` works on the HDMI
+screen, in a window, and on another computer that is connected with a cable, and doesn't know which
+of these it is. The first terminals that worked like this were machines, with a keyboard and a
+screen of their own. They are rare today, but most computers still have programs that behave like
+one.
+
+It also has a price. When you press Escape, `vi` has to wait for a moment, because the arrow keys
+start with the same character.
+
+**Try it.** Type `micropython`, and then `print("\x1b[31mred\x1b[0m")`. Then change the colors in
+`third_party/busybox/highlight.c`, or add another language.
+
 ## What is still missing
 
 The windows have no sound, no way to change colors or fonts, and you can't drag files from one
@@ -583,7 +615,6 @@ For the rest of the system, this is a useful part of POSIX, not all of it. The l
 | Users and permissions | Everyone may do everything |
 | Sockets to other computers | Programs that use them build, but these calls fail |
 | File times and inode numbers | `stat` reports 0 for them |
-| Terminal settings (`termios`) | No full-screen programs, such as editors |
 | A clock | Time starts at 0 when the Pi is turned on |
 | Hard and symbolic links | FAT doesn't have them either |
 

@@ -30,7 +30,7 @@ SOURCES := $(wildcard arch/*.S arch/*.c board/*.c kernel/*.c) \
 KERNEL_OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES))
 OBJECTS        := $(KERNEL_OBJECTS) $(BUILD)/user/ramdisk.S.o
 
-.PHONY: all run debug gdb test test-boot test-gui test-printf test-path test-cache disasm sdcard docs where clean help
+.PHONY: all run debug gdb test test-boot test-gui test-printf test-path test-cache test-screen disasm sdcard docs where clean help
 
 all: $(IMG)
 
@@ -60,7 +60,7 @@ $(BUILD)/make_card: tools/make_card.c $(wildcard third_party/fatfs/*)
 $(CARD): $(BUILD)/make_card $(CARD_FILES).done
 	@echo "Writing the files for the SD card to $@"
 	@$(BUILD)/make_card $(if $(wildcard $@),add,create) $@ \
-		$$(cd $(CARD_FILES) && find * -type f | sed 's|.*|&=$(CARD_FILES)/&|')
+		$$(cd $(CARD_FILES) && find . -type f | sed 's|^\./\(.*\)|\1=$(CARD_FILES)/\1|')
 
 # Loads the image at 0x8000 and starts it there, as the Pi's firmware does. The
 # usual "-kernel kernel.img" would treat it as Linux and load it at 0x10000.
@@ -85,7 +85,7 @@ debug: $(IMG) $(CARD)
 gdb: $(ELF)
 	$(GDB) $(ELF) -ex "target remote :1234"
 
-test: test-printf test-path test-cache test-boot test-gui
+test: test-printf test-path test-cache test-screen test-boot test-gui
 
 test-boot: $(IMG) $(CARD)
 	$(PYTHON) tests/boot_test.py $(BUILD) $(QEMU) $(QEMUFLAGS)
@@ -112,6 +112,13 @@ test-cache:
 	$(HOSTCC) -std=gnu11 -Wall -Wextra -fno-builtin -I. -Iinclude -o $(BUILD)/cache_test \
 		tests/cache_test.c kernel/card_cache.c
 	$(BUILD)/cache_test
+
+# Uses a pretend display.
+test-screen:
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -std=gnu11 -Wall -Wextra -fno-builtin -I. -Iinclude -o $(BUILD)/screen_test \
+		tests/screen_test.c kernel/escape.c kernel/font.c
+	$(BUILD)/screen_test
 
 disasm: $(ELF)
 	$(CROSS)objdump -d -S $< > $(BUILD)/kernel.asm
@@ -160,15 +167,17 @@ USER_CFLAGS := $(USER_CPUFLAGS) -std=gnu11 -O2 -g -Wall -Wextra -ffunction-secti
                -iquote user -MMD -MP
 
 # What the programs with windows have in common. The linker takes only what a program uses.
-# The text screen's font is the kernel's.
+# The text screen's font is the kernel's, and so is what understands escape sequences.
 GUI_LIBRARY := $(BUILD)/user/gui/libgui.a
-GUI_OBJECTS := $(patsubst %,$(BUILD)/%.o,$(wildcard user/gui/*.c)) $(BUILD)/user/gui/font.c.o
+GUI_OBJECTS := $(patsubst %,$(BUILD)/%.o,$(wildcard user/gui/*.c)) \
+               $(BUILD)/user/gui/font.c.o $(BUILD)/user/gui/escape.c.o
 
 $(GUI_LIBRARY): $(GUI_OBJECTS)
 	@rm -f $@
 	$(CROSS)ar rcs $@ $^
 
-$(BUILD)/user/gui/font.c.o: kernel/font.c Makefile $(MUSL_LIBRARY)
+$(BUILD)/user/gui/font.c.o $(BUILD)/user/gui/escape.c.o: $(BUILD)/user/gui/%.o: \
+                                                         kernel/% Makefile $(MUSL_LIBRARY)
 	@mkdir -p $(dir $@)
 	$(CROSS)gcc $(USER_CFLAGS) -c $< -o $@
 
@@ -241,6 +250,26 @@ $(LUA)/%.c.o: $(LUA)/source.done Makefile $(MUSL_LIBRARY)
 $(LUA)/lua.elf: $(LUA_FILES:%=$(LUA)/%.o) $(GUI_LIBRARY) user/program.ld
 	$(LINK_PROGRAM)
 
+# vi, the editor from BusyBox. BusyBox is one program with many small ones in it. We only take the
+# two files that vi needs, change one of them a little, and add the rest ourselves.
+VI         := $(BUILD)/vi
+VI_FILES   := vi.c read_key.c support.c highlight.c
+VI_SOURCES := $(addprefix third_party/busybox/,$(VI_FILES) libbb.h highlight.h)
+VI_CHANGES := third_party/busybox/changes.patch
+
+$(VI)/source.done: $(VI_SOURCES) $(VI_CHANGES)
+	@mkdir -p $(VI)
+	@cp $(VI_SOURCES) $(VI)/
+	@patch -s -p1 -d $(VI) < $(VI_CHANGES)
+	@touch $@
+
+$(VI)/%.c.o: $(VI)/source.done Makefile $(MUSL_LIBRARY)
+	$(CROSS)gcc $(USER_CFLAGS) -Wno-unused-parameter -Wno-sign-compare \
+		-Wno-implicit-fallthrough -c $(VI)/$*.c -o $@
+
+$(VI)/vi.elf: $(VI_FILES:%=$(VI)/%.o) $(GUI_LIBRARY) user/program.ld
+	$(LINK_PROGRAM)
+
 # MicroPython, a small version of Python. It has a Makefile of its own, which also generates
 # some of the source code. That file is for many kinds of systems. Setting UNAME_S makes it
 # behave the same on a Mac, and -B is because it doesn't notice all changes to our configuration.
@@ -272,13 +301,13 @@ $(MICROPYTHON)/micropython.elf: $(MICROPYTHON)/source.done $(wildcard $(MICROPYT
 		> $(MICROPYTHON)/make.log 2>&1 || { tail $(MICROPYTHON)/make.log; exit 1; }
 	@cp $(MICROPYTHON_PORT)/build-zero/micropython $@
 
-# What goes on the card: everything in user/card, Lua, MicroPython, and the compiler with what it
-# needs to make programs. That is the C library, its headers, and libtcc1.a, which is for things that
-# the CPU has no instruction for. We use libgcc for that one, because the C library was
+# What goes on the card: everything in user/card, vi, Lua, MicroPython, and the compiler with what
+# it needs to make programs. That is the C library, its headers, and libtcc1.a, which is for things
+# that the CPU has no instruction for. We use libgcc for that one, because the C library was
 # compiled with GCC and needs it anyway, and only replace what doesn't fit.
 #
-# The source code of Lua and MicroPython is there too, as something to compile. The commands are
-# too long to type, so most of them is in files.
+# The source code of vi, Lua and MicroPython is there too, as something to compile. The commands
+# are too long to type, so most of them is in files.
 #
 # As in the linker scripts, the tables for C++-style unwinding have to go. TinyCC can't link
 # them for programs that start at such a high address.
@@ -287,12 +316,16 @@ COPY_LIBRARY := $(CROSS)objcopy --strip-debug --remove-section='.ARM.ex*' \
 
 $(CARD_FILES).done: $(TCC)/tcc.elf $(TCC)/alloca.o $(TCC)/armflush.o $(LUA)/lua.elf \
                     $(MICROPYTHON)/micropython.elf tools/collect_micropython.py \
-                    $(wildcard user/card/*) Makefile
+                    $(VI)/vi.elf third_party/busybox/exrc $(wildcard user/card/*) Makefile
 	@echo "Collecting the files for the SD card in $(CARD_FILES)/"
 	@mkdir -p $(CARD_FILES)/bin $(CARD_FILES)/include $(CARD_FILES)/lib/tcc/include \
-		$(CARD_FILES)/lua $(CARD_FILES)/lib/micropython/asyncio
+		$(CARD_FILES)/vi $(CARD_FILES)/lua $(CARD_FILES)/lib/micropython/asyncio
 	@cp $(wildcard user/card/*) $(CARD_FILES)/
 	@cp $(TCC)/tcc.elf $(CARD_FILES)/bin/tcc
+	@cp $(VI)/vi.elf $(CARD_FILES)/bin/vi
+	@cp third_party/busybox/exrc $(CARD_FILES)/.exrc
+	@cp $(VI_FILES:%=$(VI)/%) $(VI)/libbb.h $(VI)/highlight.h $(CARD_FILES)/vi/
+	@echo "-o vi $(VI_FILES)" > $(CARD_FILES)/vi/compile.txt
 	@cp $(LUA)/lua.elf $(CARD_FILES)/bin/lua
 	@cp $(LUA_FILES:%=$(LUA)/source/src/%) $(LUA)/source/src/*.h $(CARD_FILES)/lua/
 	@echo "$(LUA_FLAGS) -o lua -lm $(LUA_FILES)" > $(CARD_FILES)/lua/compile.txt

@@ -33,7 +33,8 @@ int pseudo_user_open(struct file *file)
         struct pipe *output = pipe_new();
         if (!output)
             return -ENOMEM;
-        *t = (struct terminal){ .is_used = true, .has_user = true, .output = output };
+        *t = (struct terminal){ .is_used = true, .has_user = true, .output = output,
+                                .settings = default_settings };
         file->data = t;
         return 0;
     }

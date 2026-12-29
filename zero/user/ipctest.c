@@ -431,6 +431,75 @@ static int child_in_terminal(void)
         pause();
 }
 
+// What editors do: they want single keys, and show them themselves.
+static void test_single_keys(void)
+{
+    int user, program;
+    char text[64] = "";
+    struct termios lines, keys;
+    CHECK(openpty(&user, &program, NULL, NULL, NULL) == 0);
+    CHECK(tcgetattr(program, &lines) == 0 && (lines.c_lflag & (ICANON | ECHO | ISIG)) != 0);
+    CHECK(lines.c_cc[VMIN] == 1 && lines.c_cc[VEOF] == 4 && cfgetospeed(&lines) == B115200);
+
+    // Keys without a character do nothing in a line, except for Delete.
+    static const char line[] = "a\033[A\033[1;5Cbx\033[3~\033c\r";
+    write(user, line, strlen(line));
+    CHECK(read(program, text, sizeof text) == 4 && memcmp(text, "abc\n", 4) == 0);
+    text[0] = '\0';
+    read_all(user, text, sizeof text, "\n");
+    CHECK(strncmp(text, "abx\b \bc\n", 8) == 0);
+
+    keys = lines;
+    cfmakeraw(&keys);
+    CHECK(tcsetattr(program, TCSANOW, &keys) == 0);
+    write(user, "\033[A\x03\r", 5);
+    CHECK(read(program, text, sizeof text) == 5 && memcmp(text, "\033[A\x03\r", 5) == 0);
+    struct pollfd shown = { .fd = user, .events = POLLIN };
+    CHECK(poll(&shown, 1, 0) == 0); // nothing shows up
+    struct pollfd typed = { .fd = program, .events = POLLIN };
+    CHECK(poll(&typed, 1, 0) == 0 && write(user, "x", 1) == 1 && poll(&typed, 1, 0) == 1);
+    CHECK(read(program, text, 1) == 1 && text[0] == 'x');
+
+    // Waiting for several, or not at all, or for some time.
+    keys.c_cc[VMIN] = 3;
+    tcsetattr(program, TCSANOW, &keys);
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        for (int i = 0; i < 3; i++) {
+            sleep_ms(20);
+            write(user, "abc" + i, 1);
+        }
+        _exit(0);
+    }
+    CHECK(read(program, text, sizeof text) == 3 && memcmp(text, "abc", 3) == 0);
+    waitpid(pid, NULL, 0);
+    keys.c_cc[VMIN] = 0;
+    tcsetattr(program, TCSANOW, &keys);
+    CHECK(read(program, text, sizeof text) == 0);
+    keys.c_cc[VTIME] = 1;
+    tcsetattr(program, TCSANOW, &keys);
+    int start = milliseconds();
+    CHECK(read(program, text, sizeof text) == 0 && milliseconds() - start >= 100);
+
+    // Back to lines. What was typed before can be kept, or not.
+    write(user, "old", 3);
+    CHECK(tcsetattr(program, TCSAFLUSH, &lines) == 0);
+    write(user, "new\r", 4);
+    CHECK(read(program, text, sizeof text) == 4 && memcmp(text, "new\n", 4) == 0);
+
+    // Without ECHO, as for passwords, the user still edits a line.
+    read(user, text, sizeof text);
+    keys = lines;
+    keys.c_lflag &= ~ECHO;
+    tcsetattr(program, TCSANOW, &keys);
+    write(user, "secx\x7fret\r", 9);
+    CHECK(read(program, text, sizeof text) == 7 && memcmp(text, "secret\n", 7) == 0);
+    CHECK(poll(&shown, 1, 0) == 0);
+    close(program);
+    close(user);
+}
+
 static void test_terminal(void)
 {
     int fd, status;
@@ -478,5 +547,6 @@ int main(void)
     test_poll();
     test_select();
     test_terminal();
+    test_single_keys();
     return report_checks();
 }

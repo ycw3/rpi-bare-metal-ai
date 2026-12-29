@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 
-from machine import PROMPT, TIMEOUT_SECONDS, Machine, load_font
+from machine import CURSOR, PROMPT, TIMEOUT_SECONDS, Machine, load_font
 
 DISPLAY_SIZES = [(640, 480), (1280, 720), (1920, 1080)]
 
@@ -427,12 +427,16 @@ def test_micropython(new_machine, build):
             run_command(machine, "micropython /sd/test.py", works, timeout=30)
             machine.passed("scripts")
 
-            # The prompt goes on after errors and Ctrl-C.
+            # The prompt goes on after errors and Ctrl-C. The arrow up brings back what was
+            # typed before, and Tab completes names. After "def f(x):", the next lines are indented
+            # until Backspace takes that away.
             machine.type("micropython\r")
             for line, answer in (
-                (None, ">>> "), ("6 * 7", "42\r\n>>> "), ("def f(x):", "... "),
-                ("    return x / 0", "... "), ("", ">>> "),
+                (None, ">>> "), ("6 * 7", "42\r\n>>> "), ("\x1b[A - 1", "41\r\n>>> "),
+                ("def f(x):", "... "), ("return x / 0", "... "), ("\x7f", ">>> "),
                 ("f(1)", "ZeroDivisionError: divide by zero\r\n>>> "),
+                ("import sys", ">>> "),
+                ("sys.platf\t", "'rpi-bare-metal-ai'\r\n>>> "),
                 ("while True: pass", "... "),
             ):  # fmt: skip
                 if line is not None:
@@ -450,6 +454,109 @@ def test_micropython(new_machine, build):
             command = "cd /sd/micropython; tcc @compile.txt; cd /"
             run_command(machine, command, "", timeout=90)
             run_command(machine, "/sd/micropython/micropython /sd/test.py", works, timeout=30)
+            machine.passed("compiled on the Pi")
+
+
+def wait_for_lines(machine, font, expected):
+    """Waits until the screen starts with these lines. A cursor counts as a space."""
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    while (lines := [line.replace(CURSOR, " ").rstrip() for line in
+                     machine.read_screen(font)[: len(expected)]]) != expected:
+        if time.monotonic() > deadline:
+            sys.exit(f"FAIL: {machine.name}: the screen should start with\n"
+                     + "\n".join(expected) + "\n\nbut it shows\n" + "\n".join(lines))
+
+
+def has_color(machine, column, row, color):
+    """Whether a character on the screen has this color."""
+    data = machine.take_screenshot()
+    rows = [((row * 16 + y) * machine.width + column * 8) * 3 for y in range(16)]
+    return any(bytes.fromhex(color) == data[at + x : at + x + 3]
+               for at in rows for x in range(0, 24, 3))
+
+
+def test_vi(new_machine, build, font):
+    with tempfile.TemporaryDirectory() as directory:
+        card = os.path.join(directory, "card.img")
+        items = [*files_in(os.path.join(build, "card"))]
+        subprocess.check_call([os.path.join(build, "make_card"), "create", card] + items)
+        keyboard = ["usb-kbd,port=1,usb_version=1"]
+        with new_machine("vi", 640, 480, card, keyboard) as machine:
+            machine.wait_for(PROMPT)
+            before = machine.read_screen(font)
+
+            # Lines after an indented one are indented too, because of .exrc on the card.
+            machine.press("vi /tmp/a.c\r")
+            wait_for_lines(machine, font, ["", "~", "~"])
+            machine.press("i// Answers\rint main()\r{\r\tint n = 2;\rreturn n;\r\x1b")
+            machine.press("0D")
+            machine.press("i}\x1b")
+            wait_for_lines(machine, font, [
+                "// Answers", "int main()", "{", "    int n = 2;", "    return n;", "}", "~",
+            ])  # fmt: skip
+            assert has_color(machine, 0, 0, "40B0B0")  # comments
+            assert has_color(machine, 0, 1, "C0A040")  # keywords
+            assert has_color(machine, 12, 3, "B060C0")  # numbers
+
+            # The special keys, then undoing, repeating and replacing.
+            machine.press("↑↑⇲a2\x1b")
+            wait_for_lines(machine, font, ["// Answers", "int main()", "{", "    int n = 2;2"])
+            machine.press("ui←4→⌦\x1b")
+            machine.press(":%s/main()/main(void)/\r")
+            wait_for_lines(machine, font, [
+                "// Answers", "int main(void)", "{", "    int n = 42", "    return n;", "}",
+            ])  # fmt: skip
+            machine.press("4GA;\x1b")
+            machine.press(":w\r")
+            machine.passed("typing on the USB keyboard")
+
+            # It can run what it is editing.
+            machine.press(":!tcc -run %\r")
+            machine.wait_for("shell returned 10752")  # 42 * 256
+            machine.press("\r")
+            machine.press(":q\r")
+            machine.wait_for(PROMPT)
+            run_command(machine, "cat /tmp/a.c", """\
+// Answers
+int main(void)
+{
+    int n = 42;
+    return n;
+}
+""")
+            # The text from before is back.
+            wait_for_lines(machine, font, before[:-1])
+            machine.passed("changing a file and running it")
+
+            # What a program leaves behind when it crashes
+            machine.type("crash terminal\r")
+            machine.wait_for("was stopped")
+            machine.wait_for(PROMPT)
+            run_command(machine, "echo still here", "still here\n")
+            wait_for_lines(machine, font, before[:-1])
+            machine.passed("the shell repairs the terminal")
+
+            # The terminal on the serial port has another size.
+            machine.type("resize\r")
+            machine.wait_for("\x1b[6n")
+            machine.type("\x1b[12;40R")
+            machine.wait_for("12 rows, 40 columns\r\n" + PROMPT)
+            machine.type("vi /sd/primes.c\r")
+            machine.wait_for("\x1b[12;1H")  # the last row
+            machine.type("\x1b:q\r")
+            machine.wait_for(PROMPT)
+            run_command(machine, "resize 0 0", "30 rows, 80 columns\n")
+            machine.type("resize\r")
+            machine.wait_for("The terminal didn't answer. Its size stays the same.\r\n" + PROMPT)
+            machine.passed("the size of the terminal")
+
+            run_command(machine, "cd /sd/vi; tcc @compile.txt; cd /", "", timeout=60)
+            machine.type("/sd/vi/vi /tmp/b.lua\r")
+            machine.wait_for("\x1b[?1049h")
+            machine.type("iprint(6 * 7) -- works\x1b:wq\r")
+            machine.wait_for("\x1b[36m-- works\x1b[m")
+            machine.wait_for(PROMPT)
+            run_command(machine, "lua /tmp/b.lua", "42\n")
             machine.passed("compiled on the Pi")
 
 
@@ -681,6 +788,7 @@ def main():
         tests.append(pool.submit(test_with_card, new_machine, build, font))
         tests.append(pool.submit(test_card, new_machine, build))
         tests.append(pool.submit(test_compiler, new_machine, build))
+        tests.append(pool.submit(test_vi, new_machine, build, font))
         tests.append(pool.submit(test_lua, new_machine, build))
         tests.append(pool.submit(test_micropython, new_machine, build))
         for test in tests:

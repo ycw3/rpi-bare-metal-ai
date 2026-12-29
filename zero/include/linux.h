@@ -130,7 +130,30 @@ struct socket_address {
 
 #define FD_CLOEXEC 1
 
+// How a terminal behaves: struct termios. There are many more settings, but most are for
+// machines that are connected with a cable, or for paper.
+struct terminal_settings {
+    uint32_t input, output, control, local; // one bit for each setting
+    uint8_t unused;
+    uint8_t special[19]; // characters that do something, and two numbers
+};
+
+#define ICRNL  0x0100 // in input: the Enter key means \n
+#define ISIG   0x0001 // in local: Ctrl-C stops the program
+#define ICANON 0x0002 // the user edits a line, and the program gets it when it's complete
+#define ECHO   0x0008 // what is typed shows up
+
+// The two numbers are for when ICANON is off: how many characters a program wants at least, and
+// how long to wait if it's 0, in tenths of a second.
+#define VTIME 5
+#define VMIN  6
+
 // Requests for ioctl(), all about terminals.
+#define TCGETS     0x5401 // (struct terminal_settings *settings)
+#define TCSETS     0x5402 // (const struct terminal_settings *settings) right away,
+#define TCSETSW    0x5403 // after everything has been shown, which is the same here,
+#define TCSETSF    0x5404 // and also forgets what has been typed but not read
+#define TCFLSH     0x540B // (which) forgets what has been typed
 #define TIOCSCTTY  0x540E // () the process belongs to this terminal from now on
 #define TIOCGPGRP  0x540F // (int *group) which processes Ctrl-C stops
 #define TIOCSPGRP  0x5410 // (const int *group)

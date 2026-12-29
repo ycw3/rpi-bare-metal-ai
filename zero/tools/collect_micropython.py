@@ -19,8 +19,8 @@ import subprocess
 import sys
 
 # The same options as in ports/unix/Makefile. The slashes are for tcc, which removes them.
-OPTIONS = r"""-DUNIX -DNDEBUG -DFFCONF_H=\"lib/oofatfs/ffconf.h\"
--Ivariant -Iports/unix -I. -Ibuild
+OPTIONS = r"""-DUNIX -DNDEBUG -DMICROPY_USE_READLINE=1 -DFFCONF_H=\"lib/oofatfs/ffconf.h\"
+-Ivariant -Iports/unix -Ishared/readline -I. -Ibuild
 -w -o micropython -lm"""
 
 

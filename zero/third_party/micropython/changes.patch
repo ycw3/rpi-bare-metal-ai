@@ -1,13 +1,3 @@
---- a/ports/unix/input.c
-+++ b/ports/unix/input.c
-@@ -43,6 +43,7 @@
-     // simple read string
-     static char buf[256];
-     fputs(p, stdout);
-+    fflush(stdout); // not every C library does this before it reads
-     char *s = fgets(buf, sizeof(buf), stdin);
-     if (!s) {
-         return NULL;
 --- a/ports/unix/main.c
 +++ b/ports/unix/main.c
 @@ -493,7 +493,8 @@
