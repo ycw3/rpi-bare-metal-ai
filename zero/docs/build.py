@@ -2,8 +2,8 @@
 
 There is one page for each part: first.html, system.html, musl.html, windows.html and
 programming.html. This script adds what they share, style.css and tour.js, and the source
-code, so the code on the pages is always the real thing. Files that start with musl/ are the C library's. They come
-from the archive in third_party/musl/.
+code, so the code on the pages is always the real thing. Files that start with musl/ are the C
+library's. They come from the archive in third_party/musl/.
 
 Each step in a page names the lines it is about by their exact text:
 
