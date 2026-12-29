@@ -173,6 +173,8 @@ static int make_call(struct trap_frame *frame)
     case SYS_LSEEK:          return sys_lseek(r[0], r[1], r[2]);
     case SYS_LLSEEK:         return sys_llseek(r[0], r[1], r[2], r[3], r[4]);
     case SYS_POLL:           return sys_poll(r[0], r[1], r[2]);
+    case SYS_SELECT:         return sys_select(r[0], r[1], r[2], r[3], r[4]);
+    case SYS_PSELECT6:       return sys_pselect6(r[0], r[1], r[2], r[3], r[4], r[5]);
     case SYS_OPEN:           return sys_open(r[0], r[1]);
     case SYS_CLOSE:          return sys_close(r[0]);
     case SYS_DUP:            return sys_dup(r[0]);

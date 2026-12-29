@@ -30,7 +30,7 @@ SOURCES := $(wildcard arch/*.S arch/*.c board/*.c kernel/*.c) \
 KERNEL_OBJECTS := $(patsubst %,$(BUILD)/%.o,$(SOURCES))
 OBJECTS        := $(KERNEL_OBJECTS) $(BUILD)/user/ramdisk.S.o
 
-.PHONY: all run debug gdb test test-boot test-gui test-printf test-path disasm sdcard docs where clean help
+.PHONY: all run debug gdb test test-boot test-gui test-printf test-path test-cache disasm sdcard docs where clean help
 
 all: $(IMG)
 
@@ -85,7 +85,7 @@ debug: $(IMG) $(CARD)
 gdb: $(ELF)
 	$(GDB) $(ELF) -ex "target remote :1234"
 
-test: test-printf test-path test-boot test-gui
+test: test-printf test-path test-cache test-boot test-gui
 
 test-boot: $(IMG) $(CARD)
 	$(PYTHON) tests/boot_test.py $(BUILD) $(QEMU) $(QEMUFLAGS)
@@ -105,6 +105,13 @@ test-path:
 	$(HOSTCC) -std=gnu11 -Wall -Wextra -fno-builtin -Iinclude -o $(BUILD)/path_test \
 		tests/path_test.c kernel/path.c
 	$(BUILD)/path_test
+
+# Uses a pretend card, which can fail.
+test-cache:
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -std=gnu11 -Wall -Wextra -fno-builtin -I. -Iinclude -o $(BUILD)/cache_test \
+		tests/cache_test.c kernel/card_cache.c
+	$(BUILD)/cache_test
 
 disasm: $(ELF)
 	$(CROSS)objdump -d -S $< > $(BUILD)/kernel.asm
@@ -234,13 +241,44 @@ $(LUA)/%.c.o: $(LUA)/source.done Makefile $(MUSL_LIBRARY)
 $(LUA)/lua.elf: $(LUA_FILES:%=$(LUA)/%.o) $(GUI_LIBRARY) user/program.ld
 	$(LINK_PROGRAM)
 
-# What goes on the card: everything in user/card, Lua, and the compiler with what it needs to
-# make programs. That is the C library, its headers, and libtcc1.a, which is for things that
+# MicroPython, a small version of Python. It has a Makefile of its own, which also generates
+# some of the source code. That file is for many kinds of systems. Setting UNAME_S makes it
+# behave the same on a Mac, and -B is because it doesn't notice all changes to our configuration.
+MICROPYTHON         := $(BUILD)/micropython
+MICROPYTHON_SOURCE  := third_party/micropython/micropython_1.22.1+ds.orig.tar.xz
+MICROPYTHON_CHANGES := third_party/micropython/changes.patch
+MICROPYTHON_VARIANT := third_party/micropython/variant
+MICROPYTHON_PORT    := $(MICROPYTHON)/source/ports/unix
+ASYNCIO_FILES       := __init__ core event funcs lock stream
+
+$(MICROPYTHON)/source.done: $(MICROPYTHON_SOURCE) $(MICROPYTHON_CHANGES)
+	@mkdir -p $(MICROPYTHON)/source
+	@tar -xJf $(MICROPYTHON_SOURCE) -C $(MICROPYTHON)/source --strip-components 1
+	@patch -s -p1 -d $(MICROPYTHON)/source < $(MICROPYTHON_CHANGES)
+	@touch $@
+
+$(MICROPYTHON)/micropython.elf: $(MICROPYTHON)/source.done $(wildcard $(MICROPYTHON_VARIANT)/*) \
+                                user/program.ld Makefile $(MUSL_LIBRARY)
+	@echo "Building MicroPython"
+	@MAKEFLAGS= MICROPY_GIT_TAG=v1.22.1 $(MAKE) -B -j 8 -C $(MICROPYTHON_PORT) \
+		VARIANT=zero VARIANT_DIR=$(CURDIR)/$(MICROPYTHON_VARIANT) BUILD=build-zero \
+		UNAME_S=Linux PYTHON=$(PYTHON) CROSS_COMPILE=$(CROSS) CC=$(CROSS)gcc \
+		CFLAGS_EXTRA="$(USER_CPUFLAGS) -Wno-error -nostdinc -isystem $(CURDIR)/$(MUSL)/include \
+			-isystem $(shell $(CROSS)gcc -print-file-name=include)" \
+		LDFLAGS_EXTRA="$(USER_CPUFLAGS) -nostdlib -static -T $(CURDIR)/user/program.ld \
+			-Wl,--build-id=none -Wl,-z,noexecstack -L$(CURDIR)/$(MUSL)/lib \
+			$(CURDIR)/$(MUSL)/lib/crt1.o $(CURDIR)/$(MUSL)/lib/crti.o \
+			-Wl,--start-group -lc -lgcc -Wl,--end-group $(CURDIR)/$(MUSL)/lib/crtn.o" \
+		> $(MICROPYTHON)/make.log 2>&1 || { tail $(MICROPYTHON)/make.log; exit 1; }
+	@cp $(MICROPYTHON_PORT)/build-zero/micropython $@
+
+# What goes on the card: everything in user/card, Lua, MicroPython, and the compiler with what it
+# needs to make programs. That is the C library, its headers, and libtcc1.a, which is for things that
 # the CPU has no instruction for. We use libgcc for that one, because the C library was
 # compiled with GCC and needs it anyway, and only replace what doesn't fit.
 #
-# Lua's source code is there too, as something to compile. The command is too long to type, so
-# most of it is in a file.
+# The source code of Lua and MicroPython is there too, as something to compile. The commands are
+# too long to type, so most of them is in files.
 #
 # As in the linker scripts, the tables for C++-style unwinding have to go. TinyCC can't link
 # them for programs that start at such a high address.
@@ -248,15 +286,21 @@ COPY_LIBRARY := $(CROSS)objcopy --strip-debug --remove-section='.ARM.ex*' \
                 --remove-section='.rel.ARM.ex*'
 
 $(CARD_FILES).done: $(TCC)/tcc.elf $(TCC)/alloca.o $(TCC)/armflush.o $(LUA)/lua.elf \
+                    $(MICROPYTHON)/micropython.elf tools/collect_micropython.py \
                     $(wildcard user/card/*) Makefile
 	@echo "Collecting the files for the SD card in $(CARD_FILES)/"
 	@mkdir -p $(CARD_FILES)/bin $(CARD_FILES)/include $(CARD_FILES)/lib/tcc/include \
-		$(CARD_FILES)/lua
+		$(CARD_FILES)/lua $(CARD_FILES)/lib/micropython/asyncio
 	@cp $(wildcard user/card/*) $(CARD_FILES)/
 	@cp $(TCC)/tcc.elf $(CARD_FILES)/bin/tcc
 	@cp $(LUA)/lua.elf $(CARD_FILES)/bin/lua
 	@cp $(LUA_FILES:%=$(LUA)/source/src/%) $(LUA)/source/src/*.h $(CARD_FILES)/lua/
 	@echo "$(LUA_FLAGS) -o lua -lm $(LUA_FILES)" > $(CARD_FILES)/lua/compile.txt
+	@cp $(MICROPYTHON)/micropython.elf $(CARD_FILES)/bin/micropython
+	@$(PYTHON) tools/collect_micropython.py $(MICROPYTHON)/source $(MICROPYTHON_PORT)/build-zero \
+		$(MICROPYTHON_VARIANT) $(CARD_FILES)/micropython $(CROSS)size
+	@cp $(ASYNCIO_FILES:%=$(MICROPYTHON)/source/extmod/asyncio/%.py) \
+		$(CARD_FILES)/lib/micropython/asyncio/
 	@cp -R $(MUSL)/include/. $(CARD_FILES)/include/
 	@cp $(TCC)/source/include/*.h $(CARD_FILES)/lib/tcc/include/
 	@cp $(MUSL)/lib/lib*.a $(CARD_FILES)/lib/

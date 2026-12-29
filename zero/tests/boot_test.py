@@ -406,6 +406,53 @@ def test_lua(new_machine, build):
             machine.passed("compiled on the Pi")
 
 
+def test_micropython(new_machine, build):
+    works = "everything works on rpi-bare-metal-ai\n"
+    with tempfile.TemporaryDirectory() as directory:
+        card = os.path.join(directory, "card.img")
+        items = [*files_in(os.path.join(build, "card")), "test.py=tests/test_python.py"]
+        subprocess.check_call([os.path.join(build, "make_card"), "create", card] + items)
+        with new_machine("MicroPython", card=card) as machine:
+            machine.wait_for(PROMPT)
+            run_command(machine, "cd /sd; micropython words.py readme.txt; cd /", """\
+    1  card
+    1  file
+    1  is
+    1  on
+    1  sd
+    1  the
+    1  this
+7 words, 7 different ones
+""")
+            run_command(machine, "micropython /sd/test.py", works, timeout=30)
+            machine.passed("scripts")
+
+            # The prompt goes on after errors and Ctrl-C.
+            machine.type("micropython\r")
+            for line, answer in (
+                (None, ">>> "), ("6 * 7", "42\r\n>>> "), ("def f(x):", "... "),
+                ("    return x / 0", "... "), ("", ">>> "),
+                ("f(1)", "ZeroDivisionError: divide by zero\r\n>>> "),
+                ("while True: pass", "... "),
+            ):  # fmt: skip
+                if line is not None:
+                    machine.type(line + "\r")
+                machine.wait_for(answer)
+            machine.type("\r")
+            time.sleep(0.5)
+            machine.type("\x03")
+            machine.wait_for("KeyboardInterrupt")
+            machine.wait_for(">>> ")
+            machine.type("\x04")
+            machine.wait_for(PROMPT)
+            machine.passed("typing commands")
+
+            command = "cd /sd/micropython; tcc @compile.txt; cd /"
+            run_command(machine, command, "", timeout=90)
+            run_command(machine, "/sd/micropython/micropython /sd/test.py", works, timeout=30)
+            machine.passed("compiled on the Pi")
+
+
 def test_files(machine, font):
     machine.wait_for(PROMPT)
     run_command(machine, "files", """\
@@ -463,7 +510,7 @@ def test_picture(machine, font):
     machine.press("x")
     machine.wait_for(PROMPT)
     machine.check_screen(font, "the text comes back")
-    run_command(machine, "ls /dev", "console\nnull\ninput\nscreen\n")
+    run_command(machine, "ls /dev", "console\nnull\nrandom\nurandom\ninput\nscreen\n")
 
     # A crash of the kernel is more important than the picture.
     machine.type("picture &\r")
@@ -635,6 +682,7 @@ def main():
         tests.append(pool.submit(test_card, new_machine, build))
         tests.append(pool.submit(test_compiler, new_machine, build))
         tests.append(pool.submit(test_lua, new_machine, build))
+        tests.append(pool.submit(test_micropython, new_machine, build))
         for test in tests:
             test.result()
     print("PASS: boot test")

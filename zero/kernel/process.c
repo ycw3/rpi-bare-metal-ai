@@ -85,15 +85,17 @@ static uint32_t arguments_push(struct arguments *arguments, const void *data, si
 static void arguments_finish(struct arguments *arguments, const struct elf_program *program,
                              struct trap_frame *frame)
 {
-    // The C library uses these to make some mistakes in programs harder to exploit. All we
-    // have to start from is the time, so they can be guessed. Don't use them for secrets.
+    // The C library uses these to make some mistakes in programs harder to exploit. The first
+    // programs may start before the hardware has any random numbers. Then all we have to start
+    // from is the time, so they can be guessed. Programs should use /dev/random for secrets.
     uint32_t random[4];
     uint32_t value = (uint32_t)timer_us() | 1;
     for (int i = 0; i < 4; i++) {
         value ^= value << 13;
         value ^= value >> 17;
         value ^= value << 5;
-        random[i] = value;
+        if (!random_get(&random[i]))
+            random[i] = value;
     }
 
     // Without the feature, the C library would call functions that Linux provides at the

@@ -2,9 +2,9 @@
 
 A small Unix-like system: a shell, pipes, files in memory and on the SD card, and
 programs written in ordinary C, each in memory of its own. They use musl, a C library made
-for Linux, unchanged. It also has windows, in the style of 1992, and a C compiler and Lua, so you
-can write programs on the Pi itself. The system uses the HDMI screen, a USB keyboard and mouse,
-and the serial port.
+for Linux, unchanged. It also has windows, in the style of 1992, and a C compiler, Lua and
+MicroPython, so you can write programs on the Pi itself. The system uses the HDMI screen, a USB
+keyboard and mouse, and the serial port.
 
 - [STAGES.md](STAGES.md) explains how it was built, step by step, and what is missing.
 - The code walkthrough shows how it works, one step at a time, with the source beside it:
@@ -31,7 +31,7 @@ brew install --cask gcc-arm-embedded
 On Ubuntu or Debian:
 
 ```bash
-sudo apt install make gcc patch bzip2 qemu-system-arm gcc-arm-none-eabi gdb-multiarch
+sudo apt install make gcc patch bzip2 xz-utils python3 qemu-system-arm gcc-arm-none-eabi gdb-multiarch
 ```
 
 ## Build and run
@@ -53,8 +53,8 @@ a USB keyboard and mouse. Click in the window to give it the mouse. QEMU shows t
 give it back in the window's title.
 
 QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`, the C
-compiler and Lua. It keeps its contents from one run to the next, except that `make` replaces the
-files that came from here when they have changed. Delete it to start over.
+compiler, Lua and MicroPython. It keeps its contents from one run to the next, except that
+`make` replaces the files that came from here when they have changed. Delete it to start over.
 
 ### Windows
 
@@ -75,12 +75,17 @@ all the time.
 
 ### Programs written on the Pi
 
-[Lua](https://www.lua.org/) is a small programming language that is easy to learn. `lua` alone
-lets you try things out, until you press Ctrl-D. To run a script:
+[Lua](https://www.lua.org/) and [MicroPython](https://micropython.org/), a small version of
+Python, are easy to start with. `lua` or `micropython` alone lets you try things out, until you
+press Ctrl-D. To run a script:
 
 ```bash
 lua /sd/queens.lua
+micropython /sd/words.py /sd/readme.txt
 ```
+
+`import` finds modules in the directory of the program and in `/sd/lib/micropython`. Python
+programs get 1 MB of memory. For more, use `micropython -X heapsize=16M`.
 
 The C compiler is [TinyCC](https://bellard.org/tcc/). It's on the SD card, with the C library
 and its headers. To compile a program and then run it:
@@ -106,10 +111,13 @@ tcc @compile.txt
 ./lua
 ```
 
+The same works in `/sd/micropython`, which makes `./micropython`.
+
 `@compile.txt` means "the rest of the command is in this file". It has the options and the names
-of Lua's 33 source files, which would be too long for a line in the shell. `make` writes the file
-when it collects what goes on the card, so you'll find it in `build/card/lua/`, but not in this
-repository. To see it on the Pi, type `cat compile.txt`.
+of all source files, which would be too long for a line in the shell. `make` writes these files
+when it collects what goes on the card, so you'll find them in `build/card/lua/` and
+`build/card/micropython/`, but not in this repository. To see one on the Pi, type
+`cat compile.txt`.
 
 ## Run on a real Zero W
 
@@ -161,7 +169,7 @@ screen /dev/cu.usbserial-0001 115200
 | Path | Contents |
 |---|---|
 | `arch/` | CPU-specific code: the entry point, the MMU, the floating-point unit and other ARM1176 helpers |
-| `board/` | Drivers for this board: GPIO, UART, timer, LED, framebuffer, SD card, USB |
+| `board/` | Drivers for this board: GPIO, UART, timer, LED, framebuffer, SD card, USB, random numbers |
 | `include/hal.h` | The interface between the drivers and everything else |
 | `kernel/` | Everything else, including the text screen and font. It uses no board registers |
 | `linker.ld` | Where the kernel's parts go in memory |
@@ -171,7 +179,7 @@ screen /dev/cu.usbserial-0001 115200
 | `user/win/` | The window server, which puts the windows of all programs on the screen |
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
-| `third_party/` | FatFs, for the SD card's filesystem, musl, the C library for programs, and TinyCC and Lua, which run on the Pi |
+| `third_party/` | FatFs, for the SD card's filesystem, musl, the C library for programs, and TinyCC, Lua and MicroPython, which run on the Pi |
 | `docs/` | The code walkthrough: its four pages, what they share, and the script that builds them |
 | `tests/` | The tests: `boot_test.py` and `gui_test.py` run the system in QEMU, the others run on your computer |
 

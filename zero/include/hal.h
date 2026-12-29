@@ -36,6 +36,11 @@ bool sdcard_init(void);
 bool sdcard_read(uint32_t block, void *buffer);
 bool sdcard_write(uint32_t block, const void *buffer);
 
+// Random numbers that nobody can predict. After random_init(), it can take a moment until there
+// are any, and also after many calls. Then random_get() returns false.
+void random_init(void);
+bool random_get(uint32_t *number);
+
 // Time since power-on.
 uint64_t timer_us(void);
 void delay_us(uint32_t us);

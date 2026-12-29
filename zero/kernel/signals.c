@@ -112,6 +112,19 @@ static void set_blocked(uint64_t blocked)
     cpu_interrupts_restore(before);
 }
 
+void signals_block_for_now(uint64_t blocked)
+{
+    current_thread->blocked_before = current_thread->blocked_signals;
+    current_thread->has_blocked_for_now = true;
+    set_blocked(blocked);
+}
+
+void signals_block_as_before(void)
+{
+    current_thread->has_blocked_for_now = false;
+    set_blocked(current_thread->blocked_before);
+}
+
 // Calling the program's functions
 
 // What the kernel puts on the program's stack before it calls the function. The program
@@ -138,9 +151,9 @@ static void call_handler(struct trap_frame *frame, int signal, int reason, uintp
     saved.context.pc = frame->pc;
     saved.context.cpsr = frame->cpsr;
     saved.context.fault_address = address;
-    saved.context.blocked = current_thread->in_sigsuspend ? current_thread->blocked_before
-                                                          : current_thread->blocked_signals;
-    current_thread->in_sigsuspend = false;
+    saved.context.blocked = current_thread->has_blocked_for_now ? current_thread->blocked_before
+                                                                : current_thread->blocked_signals;
+    current_thread->has_blocked_for_now = false;
 
     struct floats floats;
     floats_save(&floats);
@@ -317,9 +330,7 @@ int sys_rt_sigsuspend(uintptr_t set_address, size_t set_size)
         return -EINVAL;
     if (copy_from_program(&blocked, set_address, sizeof blocked) < 0)
         return -EFAULT;
-    current_thread->blocked_before = current_thread->blocked_signals;
-    current_thread->in_sigsuspend = true; // until the function is called
-    set_blocked(blocked);
+    signals_block_for_now(blocked);
     return sys_pause();
 }
 

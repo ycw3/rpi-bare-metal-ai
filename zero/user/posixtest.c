@@ -576,6 +576,29 @@ static void test_system(void)
     CHECK_ERROR(nanosleep(&wait, NULL), EINVAL);
 }
 
+static void test_random_numbers(void)
+{
+    unsigned char numbers[1000];
+    int fd = open("/dev/random", O_RDONLY);
+    CHECK(read(fd, numbers, sizeof numbers) == sizeof numbers);
+    close(fd);
+    // On average, each value appears four times, and half of the bits are 1.
+    int count[256] = { 0 }, most = 0, ones = 0;
+    for (unsigned i = 0; i < sizeof numbers; i++) {
+        count[numbers[i]]++;
+        most = count[numbers[i]] > most ? count[numbers[i]] : most;
+        ones += __builtin_popcount(numbers[i]);
+    }
+    CHECK(most < 25 && ones > 3600 && ones < 4400);
+
+    unsigned char others[7];
+    fd = open("/dev/urandom", O_RDONLY);
+    CHECK(read(fd, others, sizeof others) == sizeof others);
+    CHECK(read(fd, numbers, sizeof others) == sizeof others);
+    CHECK(memcmp(others, numbers, sizeof others) != 0);
+    close(fd);
+}
+
 static void test_bad_arguments(void)
 {
     int fd = open("a", O_RDWR | O_CREAT, 0644);
@@ -675,6 +698,7 @@ int main(int argc, char **argv)
     test_memory();
     test_cpu_time();
     test_system();
+    test_random_numbers();
     test_bad_arguments();
     test_library();
     return report_checks();

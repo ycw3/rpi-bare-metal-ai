@@ -41,8 +41,8 @@ struct thread {
     uint64_t pending_signals; // have been sent to this thread, not to the whole process
     uint64_t blocked_signals; // have to wait, because the program wants them to
     uint64_t awaited_signals; // sys_rt_sigtimedwait() is waiting for these
-    uint64_t blocked_before;  // what sys_rt_sigsuspend() has replaced for now...
-    bool in_sigsuspend;       // ...if it has
+    uint64_t blocked_before;  // what signals_block_for_now() has replaced...
+    bool has_blocked_for_now; // ...if it has
 
     // An address in the program, or 0. When this thread ends, the number there becomes 0,
     // and one thread that waits for that with futex() continues.

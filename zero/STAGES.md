@@ -540,6 +540,36 @@ Do the same in C, with `tcc`. Which of the two notices, and how?
 example one that stores ten registers. For that, the register with the address must still be
 as it was before. On some older ARM CPUs it isn't, but on this one it is.
 
+## Stage 23: Python, and a faster SD card
+
+**What it adds.** `micropython` runs programs in Python. Like Lua, it is on the card twice, and
+`tcc` can compile it on the Pi. The kernel now remembers what it has read from the SD card. There
+are random numbers in `/dev/random`, and programs can use `select()`.
+
+**Read it in this order**
+
+1. `user/card/words.py`: a program in Python.
+2. `kernel/card_cache.c`: the whole cache. Start with `card_cache_read()`.
+3. `tests/cache_test.c`: how to test something that should never make a difference.
+4. `board/random.c`, then `random_read()` in `kernel/devices.c`: numbers from electrical noise.
+5. `select()` in `kernel/poll.c`: an old interface that only translates to a newer one.
+6. `third_party/micropython/variant/mpconfigvariant.h`: what our system doesn't have, seen from
+   a program that runs on many.
+
+**The idea to take away.** Compiling MicroPython on the Pi took three minutes in QEMU, and more
+than nine tenths of that was waiting for the card. With the cache, it takes eight seconds. The
+compiler has not changed at all. When something is slow, first find out what it is waiting for.
+
+A cache is easy as long as nothing changes. The difficult part is to never return something old.
+Look at everything that `card_cache_write()` does when the card reports an error.
+
+**Try it.** In `card_cache_read()`, always call `sdcard_read()`, and compile Lua again. Then
+change `PLACES` to 16. How small can the cache be, and still help?
+
+**On the real Pi.** Our driver only reads 1 to 2 MB per second there, so the cache should help at
+least as much as in QEMU. The random number generator throws away its first numbers, so the
+first program that wants some may have to wait for a moment.
+
 ## What is still missing
 
 The windows have no sound, no way to change colors or fonts, and you can't drag files from one
@@ -551,7 +581,7 @@ For the rest of the system, this is a useful part of POSIX, not all of it. The l
 |---|---|
 | Stopping and continuing processes | Ctrl-Z, `fg` and `bg` |
 | Users and permissions | Everyone may do everything |
-| `select`, and sockets to other computers | Programs that use them build, but these calls fail |
+| Sockets to other computers | Programs that use them build, but these calls fail |
 | File times and inode numbers | `stat` reports 0 for them |
 | Terminal settings (`termios`) | No full-screen programs, such as editors |
 | A clock | Time starts at 0 when the Pi is turned on |

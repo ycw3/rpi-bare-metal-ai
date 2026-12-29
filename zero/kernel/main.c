@@ -38,6 +38,7 @@ void kernel_main(void)
     trap_init(); // first, so that a crash anywhere below gets reported
     serial_init();
     led_init();
+    random_init();
 
     bool have_screen = screen_init();
 

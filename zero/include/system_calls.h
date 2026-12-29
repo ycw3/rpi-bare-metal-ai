@@ -49,6 +49,10 @@ int sys_readlink(uintptr_t path);
 
 // poll.c
 int sys_poll(uintptr_t requests, unsigned count, int milliseconds);
+int sys_select(int count, uintptr_t readable, uintptr_t writable, uintptr_t unusual,
+               uintptr_t time);
+int sys_pselect6(int count, uintptr_t readable, uintptr_t writable, uintptr_t unusual,
+                 uintptr_t time, uintptr_t set);
 
 // socket.c
 int sys_socket(int domain, int type);
