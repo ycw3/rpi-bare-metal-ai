@@ -192,3 +192,22 @@ int sys_mprotect(uintptr_t address, size_t size, unsigned protection)
     }
     return 0;
 }
+
+// For programs that write instructions. The CPU has separate caches for instructions and
+// data, so it could miss what they have written. mprotect() also takes care of that, for pages
+// that become executable. This is for changing something in a page that already is.
+int sys_cacheflush(uintptr_t start, uintptr_t end, int flags)
+{
+    if (end < start || flags != 0)
+        return -EINVAL;
+    if (start < USER_START || end > USER_END)
+        return -EFAULT;
+    for (uintptr_t at = PAGE_ROUND_DOWN(start); at < end; at += PAGE_SIZE) {
+        void *page = mmu_page(current->page_table, at);
+        if (!page)
+            return -EFAULT;
+        cache_flush(page, PAGE_SIZE);
+    }
+    cpu_forget_instructions();
+    return 0;
+}

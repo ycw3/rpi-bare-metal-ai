@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "arch/floats.h"
 #include "arch/trap.h"
 
 struct process;
@@ -28,7 +29,8 @@ struct thread {
     // Every thread has a second stack, for when the kernel is working for it. This is
     // where that stack was when the CPU switched to another thread.
     uint32_t *kernel_sp;
-    uint32_t pointer; // see sys_set_tls()
+    struct floats floats; // the same for the floating-point unit
+    uint32_t pointer;     // see sys_set_tls()
 
     const void *waiting_for; // see thread_wait(). NULL once that has happened
     uint64_t wake_at;        // or 0 if it waits for as long as it takes

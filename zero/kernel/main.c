@@ -1,4 +1,5 @@
 #include "arch/cpu.h"
+#include "arch/floats.h"
 #include "arch/mmu.h"
 #include "arch/trap.h"
 #include "file.h"
@@ -67,6 +68,7 @@ void kernel_main(void)
         kprintf("  sd card mounted at /sd\n");
 
     usb_init();
+    floats_init();
 
     kprintf("  uptime  %llu us\n", (unsigned long long)timer_us());
 

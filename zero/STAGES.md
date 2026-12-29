@@ -477,6 +477,38 @@ same things.
 card, and the Program Manager uses that one, without building the kernel again. Then close the
 Program Manager: the text screen is still there, with everything as it was.
 
+## Stage 21: a C compiler
+
+**What it adds.** `tcc` compiles C programs on the Pi itself. It can even compile itself. For
+that, the kernel turns on the floating-point unit, the part of the CPU that calculates with
+fractions.
+
+**Read it in this order**
+
+1. `user/card/primes.c`: something to compile.
+2. "TinyCC" in the `Makefile`, and what follows it: a compiler is a program like any other, but
+   it needs a lot of files.
+3. `third_party/tcc/README.md`: the few changes that TinyCC needed, and why.
+4. `arch/floats.h`, then `arch/floats.S`: turning on the unit, and the registers that it adds.
+5. `switch_to_next()` in `kernel/thread.c`: every thread has its own numbers in them.
+6. `call_handler()` and `sys_sigreturn()` in `kernel/signals.c`: so does a function that is
+   called for a signal.
+7. `sys_cacheflush()` in `kernel/memory_calls.c`: for programs that write instructions.
+8. `user/floattest.c`: what goes wrong if any of that is missing.
+
+**The idea to take away.** The kernel doesn't know what a compiler is. All that `tcc` does is
+read some files and write another one, which happens to be a program. That was already possible
+before this stage, except for fractions: TinyCC always uses the floating-point unit for them,
+and as long as that was off, its instructions didn't exist.
+
+**Try it.** Compile TinyCC with itself, as `test_compiler()` in `tests/boot_test.py` does. The
+compiler that comes out is not the same as the one that GCC has made, but if you use it to
+compile TinyCC once more, it makes an exact copy of itself. Why?
+
+**On the real Pi.** This CPU leaves some rare calculations to the kernel, unless it is told to
+use simpler rules, which is what `initial_floats` in `arch/floats.S` does. QEMU does them all
+by itself, so it can't show whether that works.
+
 ## What is still missing
 
 The windows have no sound, no way to change colors or fonts, and you can't drag files from one
@@ -493,7 +525,7 @@ For the rest of the system, this is a useful part of POSIX, not all of it. The l
 | Terminal settings (`termios`) | No full-screen programs, such as editors |
 | A clock | Time starts at 0 when the Pi is turned on |
 | Hard and symbolic links | FAT doesn't have them either |
-| Floating-point hardware | Fractions work, but slowly |
+| Stacks that grow | A program has 64 KB. One that puts a large array there is stopped |
 
 And one thing that isn't about POSIX: copying memory only when it's written to after a
 `fork`.

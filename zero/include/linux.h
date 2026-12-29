@@ -207,6 +207,16 @@ struct signal_info {
 #define SEGV_MAPERR 1 // and SIGSEGV: nothing is there,
 #define SEGV_ACCERR 2 // or it isn't allowed
 
+// The registers of the floating-point unit, as part of the next structure. There is room for
+// 32, but this CPU has only half of them.
+struct signal_floats {
+    uint32_t kind, size;
+    uint64_t registers[32];
+    uint32_t status, unused[4];
+};
+
+#define SIGNAL_FLOATS_KIND 0x56465001
+
 // ...and as its third, ucontext_t.
 struct signal_context {
     uint32_t flags, next, stack[3];
@@ -215,7 +225,8 @@ struct signal_context {
     uint32_t fault_address;
     uint64_t blocked;
     uint32_t unused[30];
-    uint64_t floating_point_registers[64];
+    struct signal_floats floats;
+    uint64_t unused_too[28];
 };
 
 // For setitimer(). An alarm goes off after the time in value, and then again and again if
@@ -237,4 +248,5 @@ struct alarm_time {
 #define FACT_FEATURES     16 // what the CPU can do, one bit for each thing
 #define FACT_RANDOM       25 // the address of 16 random bytes
 
+#define FEATURE_FLOATS         (1u << 6)  // it has a floating-point unit
 #define FEATURE_THREAD_POINTER (1u << 15) // it has a register for the thread pointer

@@ -264,7 +264,9 @@ def test_many_programs(desktop):
     desktop.type("ps\r")
     server = desktop.wait_for(re.compile(r" (\d+) +\d+ +\d+ +\d+ \w+ +win\r\n"))[1].decode()
     desktop.wait_for(PROMPT)
-    desktop.run_command(f"kill {server}", "")
+    # The shell may notice that it has ended before the next prompt, or after it.
+    desktop.type(f"kill {server}\r")
+    desktop.wait_for(re.compile(rf"kill {server}\r\n(.*finished\r\n)?/\$ "))
     desktop.wait_for_pixel(300, 460, BLACK)
     time.sleep(0.5)
     desktop.type("ps\r")

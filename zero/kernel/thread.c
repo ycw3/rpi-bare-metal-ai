@@ -1,6 +1,7 @@
 #include "thread.h"
 
 #include "arch/cpu.h"
+#include "arch/floats.h"
 #include "arch/mmu.h"
 #include "hal.h"
 #include "kerrno.h"
@@ -49,6 +50,7 @@ struct thread *thread_new(struct process *process, const struct trap_frame *fram
             continue;
         *thread = (struct thread){ .id = ++last_id, .process = process };
         prepare_kernel_stack(thread, frame);
+        floats_save(&thread->floats); // it starts with a copy of this thread's
         thread->state = THREAD_READY;
         return thread;
     }
@@ -116,6 +118,8 @@ static void switch_to_next(void)
         mmu_use(current->page_table);
     }
     cpu_set_thread_pointer(next->pointer);
+    floats_save(&previous->floats);
+    floats_load(&next->floats);
     cpu_switch_stack(&previous->kernel_sp, next->kernel_sp);
     // By the time we get here, some other thread has switched back to this one.
 }

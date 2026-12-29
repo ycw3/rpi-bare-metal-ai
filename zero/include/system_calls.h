@@ -65,6 +65,7 @@ int sys_mmap2(uintptr_t address, size_t size, unsigned protection, int flags, in
               uint32_t first_page);
 int sys_munmap(uintptr_t address, size_t size);
 int sys_mprotect(uintptr_t address, size_t size, unsigned protection);
+int sys_cacheflush(uintptr_t start, uintptr_t end, int flags);
 
 // signals.c
 void sys_sigreturn(struct trap_frame *frame);

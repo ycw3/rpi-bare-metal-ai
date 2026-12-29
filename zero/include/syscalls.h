@@ -92,7 +92,8 @@
 #define SYS_CLOCK_NANOSLEEP_TIME64 407 // like 265, but with struct time64
 
 // On ARM, Linux has a few more of its own, far away from the others.
-#define SYS_SET_TLS 0xF0005 // (value) sets the thread pointer
+#define SYS_CACHEFLUSH 0xF0002 // (start, end, 0) makes instructions that were changed work
+#define SYS_SET_TLS    0xF0005 // (value) sets the thread pointer
 
 // These don't exist in Linux.
 #define SYS_PROCESS_INFO 1000 // (slot, struct process_info *info) -> 1, or 0 at the end

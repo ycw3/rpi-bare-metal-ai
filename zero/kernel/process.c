@@ -1,6 +1,7 @@
 #include "process.h"
 
 #include "arch/cpu.h"
+#include "arch/floats.h"
 #include "arch/mmu.h"
 #include "elf.h"
 #include "hal.h"
@@ -103,7 +104,7 @@ static void arguments_finish(struct arguments *arguments, const struct elf_progr
         FACT_HEADER_SIZE, ELF_HEADER_SIZE,
         FACT_HEADER_COUNT, program->header_count,
         FACT_PAGE_SIZE, PAGE_SIZE,
-        FACT_FEATURES, FEATURE_THREAD_POINTER,
+        FACT_FEATURES, FEATURE_THREAD_POINTER | FEATURE_FLOATS,
         FACT_PLATFORM, arguments_push(arguments, "v6l", 4),
         FACT_RANDOM, arguments_push(arguments, random, sizeof random),
         FACT_END, 0,
@@ -354,6 +355,7 @@ int process_execute(const char *path, struct arguments *arguments, struct trap_f
     current->heap_start = current->heap_end = heap;
     current_thread->id = current->pid; // in case it wasn't the first one
     current_thread->pointer = 0;
+    floats_reset();
     current_thread->clear_at_end = 0;
     signals_forget_handlers();
     for (int fd = 0; fd < MAX_FDS; fd++) {

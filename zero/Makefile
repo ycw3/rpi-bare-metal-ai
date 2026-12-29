@@ -46,18 +46,21 @@ $(KERNEL_OBJECTS): $(BUILD)/%.o: % Makefile
 	@mkdir -p $(dir $@)
 	$(CROSS)gcc $(CFLAGS) -c $< -o $@
 
-# An SD card for QEMU, with everything in user/card on it. It keeps its contents from
+# An SD card for QEMU, with everything in build/card/ on it. It keeps its contents from
 # one run to the next. Delete it to start over.
 CARD       := $(BUILD)/card.img
-CARD_FILES := $(wildcard user/card/*)
+CARD_FILES := $(BUILD)/card
 
 $(BUILD)/make_card: tools/make_card.c $(wildcard third_party/fatfs/*)
 	@mkdir -p $(BUILD)
 	$(HOSTCC) -std=gnu11 -Wall -Wextra -DFF_USE_MKFS=1 -I. -o $@ \
 		tools/make_card.c third_party/fatfs/ff.c third_party/fatfs/ffunicode.c
 
-$(CARD): $(BUILD)/make_card $(CARD_FILES)
-	$(BUILD)/make_card create $@ $(foreach f,$(CARD_FILES),$(notdir $(f))=$(f))
+# If there is a card already, this only replaces the files that come from here.
+$(CARD): $(BUILD)/make_card $(CARD_FILES).done
+	@echo "Writing the files for the SD card to $@"
+	@$(BUILD)/make_card $(if $(wildcard $@),add,create) $@ \
+		$$(cd $(CARD_FILES) && find * -type f | sed 's|.*|&=$(CARD_FILES)/&|')
 
 # Loads the image at 0x8000 and starts it there, as the Pi's firmware does. The
 # usual "-kernel kernel.img" would treat it as Linux and load it at 0x10000.
@@ -107,7 +110,9 @@ disasm: $(ELF)
 	$(CROSS)objdump -d -S $< > $(BUILD)/kernel.asm
 	@echo "Wrote $(BUILD)/kernel.asm"
 
-USER_CPUFLAGS := -mcpu=arm1176jzf-s -marm -mfloat-abi=soft
+# -mfloat-abi=softfp: programs use the floating-point unit, but functions get fractions in
+#   the normal registers, because that is what the C compiler on the card does.
+USER_CPUFLAGS := -mcpu=arm1176jzf-s -marm -mfloat-abi=softfp
 
 # musl, the C library for programs. This compiles the original source code, which takes a
 # while but has to be done only once. Emptying MAKEFLAGS lets it use several jobs even if
@@ -184,6 +189,57 @@ $(BUILD)/user/%.c.o: user/%.c Makefile $(MUSL_LIBRARY)
 	@mkdir -p $(dir $@)
 	$(CROSS)gcc $(USER_CFLAGS) -c $< -o $@
 
+# TinyCC, the C compiler that runs on the Pi. Like musl, it is compiled from the original
+# source code, but with a few changes. tcc.c includes all of the other files.
+TCC         := $(BUILD)/tcc
+TCC_SOURCE  := third_party/tcc/tcc_0.9.27+git20200814.62c30a4a.orig.tar.bz2
+TCC_CHANGES := third_party/tcc/changes.patch
+
+$(TCC)/source.done: $(TCC_SOURCE) $(TCC_CHANGES)
+	@mkdir -p $(TCC)/source
+	@tar -xjf $(TCC_SOURCE) -C $(TCC)/source
+	@patch -s -p1 -d $(TCC)/source < $(TCC_CHANGES)
+	@touch $@
+
+$(TCC)/tcc.c.o: $(TCC)/source.done third_party/tcc/config.h Makefile $(MUSL_LIBRARY)
+	$(CROSS)gcc $(USER_CFLAGS) -w -Ithird_party/tcc -DONE_SOURCE=1 -c $(TCC)/source/tcc.c -o $@
+
+# -D__TINYC__ chooses the variant of this file that doesn't need the C library.
+$(TCC)/armflush.o: $(TCC)/source.done Makefile
+	$(CROSS)gcc $(USER_CPUFLAGS) -O2 -D__TINYC__ -c $(TCC)/source/lib/armflush.c -o $@
+
+$(TCC)/alloca.o: $(TCC)/source.done Makefile
+	$(CROSS)gcc $(USER_CPUFLAGS) -c $(TCC)/source/lib/alloca-arm.S -o $@
+
+$(TCC)/tcc.elf: $(TCC)/tcc.c.o $(GUI_LIBRARY) user/program.ld
+	$(LINK_PROGRAM)
+
+# What goes on the card: everything in user/card, and the compiler with what it needs to make
+# programs. That is the C library, its headers, and libtcc1.a, which is for things that the
+# CPU has no instruction for. We use libgcc for that one, because the C library was compiled
+# with GCC and needs it anyway, and only replace what doesn't fit.
+#
+# As in the linker scripts, the tables for C++-style unwinding have to go. TinyCC can't link
+# them for programs that start at such a high address.
+COPY_LIBRARY := $(CROSS)objcopy --strip-debug --remove-section='.ARM.ex*' \
+                --remove-section='.rel.ARM.ex*'
+
+$(CARD_FILES).done: $(TCC)/tcc.elf $(TCC)/alloca.o $(TCC)/armflush.o $(wildcard user/card/*) Makefile
+	@echo "Collecting the files for the SD card in $(CARD_FILES)/"
+	@mkdir -p $(CARD_FILES)/bin $(CARD_FILES)/include $(CARD_FILES)/lib/tcc/include
+	@cp $(wildcard user/card/*) $(CARD_FILES)/
+	@cp $(TCC)/tcc.elf $(CARD_FILES)/bin/tcc
+	@cp -R $(MUSL)/include/. $(CARD_FILES)/include/
+	@cp $(TCC)/source/include/*.h $(CARD_FILES)/lib/tcc/include/
+	@cp $(MUSL)/lib/lib*.a $(CARD_FILES)/lib/
+	@for file in libc.a crt1.o crti.o crtn.o; do \
+		$(COPY_LIBRARY) $(MUSL)/lib/$$file $(CARD_FILES)/lib/$$file || exit 1; done
+	@$(COPY_LIBRARY) "$$($(CROSS)gcc $(USER_CPUFLAGS) -print-libgcc-file-name)" \
+		$(CARD_FILES)/lib/tcc/libtcc1.a
+	@$(CROSS)ar d $(CARD_FILES)/lib/tcc/libtcc1.a _clear_cache.o
+	@$(CROSS)ar rs $(CARD_FILES)/lib/tcc/libtcc1.a $(TCC)/alloca.o $(TCC)/armflush.o
+	@touch $@
+
 # The files that the kernel starts with: the programs in /bin, everything in
 # user/files, and an empty /tmp.
 RAMDISK_FILES := $(wildcard user/files/*)
@@ -213,9 +269,10 @@ $(BUILD)/firmware/%:
 	curl -fL --retry 3 -o $@.part $(FIRMWARE_URL)/$*
 	@mv $@.part $@
 
-sdcard: $(IMG) $(FIRMWARE)
+sdcard: $(IMG) $(FIRMWARE) $(CARD_FILES).done
 	@mkdir -p $(BUILD)/sdcard
-	cp $(IMG) $(FIRMWARE) sdcard/config.txt $(CARD_FILES) $(BUILD)/sdcard/
+	cp $(IMG) $(FIRMWARE) sdcard/config.txt $(BUILD)/sdcard/
+	cp -R $(CARD_FILES)/. $(BUILD)/sdcard/
 	@echo "Copy everything in $(BUILD)/sdcard/ to a FAT32 SD card."
 
 # The code walkthrough, served by GitHub Pages from ../docs.

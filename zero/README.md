@@ -2,8 +2,9 @@
 
 A small Unix-like system: a shell, pipes, files in memory and on the SD card, and
 programs written in ordinary C, each in memory of its own. They use musl, a C library made
-for Linux, unchanged. It also has windows, in the style of 1992. The system uses the HDMI
-screen, a USB keyboard and mouse, and the serial port.
+for Linux, unchanged. It also has windows, in the style of 1992, and a C compiler, so you can
+write programs on the Pi itself. The system uses the HDMI screen, a USB keyboard and mouse,
+and the serial port.
 
 - [STAGES.md](STAGES.md) explains how it was built, step by step, and what is missing.
 - The code walkthrough shows how it works, one step at a time, with the source beside it:
@@ -30,7 +31,7 @@ brew install --cask gcc-arm-embedded
 On Ubuntu or Debian:
 
 ```bash
-sudo apt install make gcc qemu-system-arm gcc-arm-none-eabi gdb-multiarch
+sudo apt install make gcc patch bzip2 qemu-system-arm gcc-arm-none-eabi gdb-multiarch
 ```
 
 ## Build and run
@@ -51,8 +52,9 @@ You can type in the terminal, which is the serial port, or in the QEMU window, w
 a USB keyboard and mouse. Click in the window to give it the mouse. QEMU shows the keys that
 give it back in the window's title.
 
-QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`.
-It keeps its contents from one run to the next. Delete it to start over.
+QEMU's SD card is `build/card.img`, which starts out with everything in `user/card/`, and the
+C compiler. It keeps its contents from one run to the next, except that `make` replaces the
+files that came from here when they have changed. Delete it to start over.
 
 ### Windows
 
@@ -71,10 +73,30 @@ Alt+Tab switches between windows, Alt+F4 closes one, and Alt with an underlined 
 menu. To resize a window, drag its border. The serial port keeps working as a text terminal
 all the time.
 
+### Programs written on the Pi
+
+The C compiler is [TinyCC](https://bellard.org/tcc/). It's on the SD card, with the C library
+and its headers. To compile a program and then run it:
+
+```bash
+cd /sd
+tcc -o primes primes.c
+./primes 100
+```
+
+`tcc -run primes.c 100` does both at once. To write a program of your own, type `win`, and use
+Notepad and the Terminal. If you put it in `/sd/bin`, its name becomes a command. What is
+only in memory, such as everything in `/tmp`, is gone when you turn off the Pi.
+
+Programs have 64 KB for their stack, so make large arrays `static`, or use `malloc()`. The
+library for programs with windows isn't on the card, so those still have to be compiled on your
+computer.
+
 ## Run on a real Zero W
 
 1. Run `make sdcard`. The first time, this downloads the Pi's own firmware.
-2. Copy everything in `build/sdcard/` to the top level of a FAT32 SD card.
+2. Copy everything in `build/sdcard/`, with its directories, to the top level of a FAT32 SD
+   card.
 3. Connect a display to the mini HDMI port.
 4. Connect a USB keyboard to the micro-USB port marked **USB**, the one closer to the
    middle of the board. This takes an adapter from micro-USB to a normal USB socket, often
@@ -119,7 +141,7 @@ screen /dev/cu.usbserial-0001 115200
 
 | Path | Contents |
 |---|---|
-| `arch/` | CPU-specific code: the entry point and ARM1176 helpers |
+| `arch/` | CPU-specific code: the entry point, the MMU, the floating-point unit and other ARM1176 helpers |
 | `board/` | Drivers for this board: GPIO, UART, timer, LED, framebuffer, SD card, USB |
 | `include/hal.h` | The interface between the drivers and everything else |
 | `kernel/` | Everything else, including the text screen and font. It uses no board registers |
@@ -130,7 +152,7 @@ screen /dev/cu.usbserial-0001 115200
 | `user/win/` | The window server, which puts the windows of all programs on the screen |
 | `user/files/`, `user/card/` | Files that are put into the kernel and on the card |
 | `tools/` | Scripts and programs that the build uses |
-| `third_party/` | FatFs, for the SD card's filesystem, and musl, the C library for programs |
+| `third_party/` | FatFs, for the SD card's filesystem, musl, the C library for programs, and TinyCC, the C compiler that runs on the Pi |
 | `docs/` | The code walkthrough: its four pages, what they share, and the script that builds them |
 | `tests/` | The tests: `boot_test.py` and `gui_test.py` run the system in QEMU, the others run on your computer |
 

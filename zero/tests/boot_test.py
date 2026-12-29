@@ -88,9 +88,9 @@ CRASHES = {
 }
 
 
-def run_command(machine, command, expected):
+def run_command(machine, command, expected, timeout=TIMEOUT_SECONDS):
     machine.type(command + "\r")
-    machine.wait_for(f"{command}\n{expected}{PROMPT}".replace("\n", "\r\n"))
+    machine.wait_for(f"{command}\n{expected}{PROMPT}".replace("\n", "\r\n"), timeout)
 
 
 def run_checks(machine, command):
@@ -106,6 +106,11 @@ def run_checks(machine, command):
 def test_signals(machine, font):
     machine.wait_for(PROMPT)
     run_checks(machine, "signaltest")
+
+
+def test_floats(machine, font):
+    machine.wait_for(PROMPT)
+    run_checks(machine, "floattest")
 
 
 def test_working_together(machine, font):
@@ -298,6 +303,71 @@ def test_card(new_machine, build):
         machine.wait_for(PROMPT)
         run_command(machine, "ls /sd", "ls: /sd: No such device\n")
         machine.passed("reports it and carries on")
+
+
+# What to compile, or what to do with it, and what that should print. TinyCC needs more time
+# than other programs, because it reads most of the C library from the card.
+COMPILER = [
+    ("tcc -run /sd/primes.c 20",
+     "2 3 5 7 11 13 17 19 \n40.0% of the numbers up to 20 are prime.\n"),
+    ("tcc -o /tmp/primes -lm /sd/primes.c; /tmp/primes 5",
+     "2 3 5 \n60.0% of the numbers up to 5 are prime.\n"),
+    ("tcc -c -o /tmp/sort.o /sd/programs/sort.c; tcc -o /tmp/sort /tmp/sort.o", ""),
+    ("ls /bin | /tmp/sort | head 2", "card\ncat\n"),
+    # Programs that are run right away get everything that others get.
+    ("echo 'char *getenv(char *); int printf(char *, ...);' > /tmp/a.c", ""),
+    ("""echo 'int main() { printf("%s", getenv("HOME")); return 7; }' >> /tmp/a.c""", ""),
+    ("tcc -run /tmp/a.c > /tmp/a; echo $?; cat /tmp/a; echo", "7\n/\n"),
+    ("echo 'int main() { return x; }' > /tmp/a.c; tcc -run /tmp/a.c; echo $?",
+     "/tmp/a.c:1: error: 'x' undeclared\n1\n"),
+    ("rm /tmp/a /tmp/a.c /tmp/primes /tmp/sort /tmp/sort.o; ls /tmp", ""),
+    # With fractions, the result has to be the same as from GCC.
+    ("tcc -o /tmp/mandelbrot /sd/programs/mandelbrot.c", ""),
+    ("mandelbrot > /sd/gcc.txt; /tmp/mandelbrot > /sd/tcc.txt; rm /tmp/mandelbrot", ""),
+    # The compiler can compile itself, and what comes out can do that too.
+    ("tcc -w -DONE_SOURCE=1 -o /sd/tcc2 /sd/source/tcc.c", ""),
+    ("/sd/tcc2 -w -DONE_SOURCE=1 -o /sd/tcc3 /sd/source/tcc.c", ""),
+]
+
+
+def test_compiler(new_machine, build):
+    def files_in(directory, prefix=""):
+        for parent, _, names in os.walk(directory):
+            for name in names:
+                path = os.path.join(parent, name)
+                yield f"{prefix}{os.path.relpath(path, directory)}={path}"
+
+    source = os.path.join(build, "tcc/source")
+    items = [*files_in(os.path.join(build, "card")),
+             *files_in(os.path.join(source, "include"), "source/include/"),
+             "source/config.h=third_party/tcc/config.h",
+             "programs/sort.c=user/sort.c", "programs/mandelbrot.c=user/mandelbrot.c"]
+    items += [f"source/{name}={source}/{name}" for name in os.listdir(source)
+              if name.endswith((".c", ".h", ".def"))]
+
+    with tempfile.TemporaryDirectory() as directory:
+        card = os.path.join(directory, "card.img")
+        tool = os.path.join(build, "make_card")
+        subprocess.check_call([tool, "create", card] + items)
+        with new_machine("C compiler", card=card) as machine:
+            machine.wait_for(PROMPT)
+            for command, expected in COMPILER:
+                run_command(machine, command, expected, timeout=60)
+
+            run_command(machine, "echo 'int main() { for (;;); }' > /tmp/a.c", "")
+            machine.type("tcc -run /tmp/a.c\r")
+            time.sleep(5)
+            machine.type("\x03")
+            machine.wait_for("^C\r\n" + PROMPT)
+            run_command(machine, "ls /tmp", "a.c\n")
+
+        def read(name):
+            return subprocess.check_output([tool, "print", card, name])
+
+        assert len(read("gcc.txt")) == 1848 and read("gcc.txt") == read("tcc.txt")
+        machine.passed("compiles programs")
+        assert len(read("tcc2")) > 100000 and read("tcc2") == read("tcc3")
+        machine.passed("compiles itself")
 
 
 def test_files(machine, font):
@@ -512,6 +582,7 @@ def main():
         tests.append(pool.submit(run, test_processes, "processes"))
         tests.append(pool.submit(run, test_files, "files"))
         tests.append(pool.submit(run, test_signals, "signals"))
+        tests.append(pool.submit(run, test_floats, "fractions"))
         tests.append(pool.submit(run, test_threads, "threads"))
         tests.append(pool.submit(run, test_working_together, "processes that work together"))
         tests.append(pool.submit(run, test_fuzz, "fuzz"))
@@ -526,6 +597,7 @@ def main():
         tests.append(pool.submit(run, test_picture, "picture", 640, 480, None, devices))
         tests.append(pool.submit(test_with_card, new_machine, build, font))
         tests.append(pool.submit(test_card, new_machine, build))
+        tests.append(pool.submit(test_compiler, new_machine, build))
         for test in tests:
             test.result()
     print("PASS: boot test")

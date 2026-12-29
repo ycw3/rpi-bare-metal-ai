@@ -1,6 +1,7 @@
 #include "signals.h"
 
 #include "arch/cpu.h"
+#include "arch/floats.h"
 #include "hal.h"
 #include "kerrno.h"
 #include "kstring.h"
@@ -141,6 +142,14 @@ static void call_handler(struct trap_frame *frame, int signal, int reason, uintp
                                                           : current_thread->blocked_signals;
     current_thread->in_sigsuspend = false;
 
+    struct floats floats;
+    floats_save(&floats);
+    saved.context.floats.kind = SIGNAL_FLOATS_KIND;
+    saved.context.floats.size = sizeof saved.context.floats;
+    saved.context.floats.status = floats.status;
+    memcpy(saved.context.floats.registers, floats.registers, sizeof floats.registers);
+    floats_reset(); // the function doesn't expect unusual settings
+
     uintptr_t sp = (frame->user_sp - sizeof saved) & ~7u;
     if (copy_to_program(sp, &saved, sizeof saved) < 0)
         process_end(SIGSEGV); // there is no room on its stack
@@ -206,6 +215,10 @@ void sys_sigreturn(struct trap_frame *frame)
     // Programs can put anything here, so don't let them choose the CPU's mode.
     frame->cpsr = CPSR_PROGRAM_START | (context.cpsr & CPSR_PROGRAM);
     frame->pc = context.pc & (frame->cpsr & CPSR_THUMB ? ~1u : ~3u);
+
+    struct floats floats = { .status = context.floats.status };
+    memcpy(floats.registers, context.floats.registers, sizeof floats.registers);
+    floats_load(&floats);
     set_blocked(context.blocked);
 }
 

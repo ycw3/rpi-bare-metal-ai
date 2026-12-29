@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "check.h"
+#include "syscalls.h"
 
 extern char **environ; // POSIX leaves it to programs to declare this one
 
@@ -420,6 +421,15 @@ static void test_memory(void)
     ((unsigned *)memory)[1] = 0xE12FFF1E; // bx lr
     CHECK(mprotect(memory, page, PROT_READ | PROT_EXEC) == 0);
     CHECK(((int (*)(int))memory)(41) == 42);
+
+    // Changing them where they already run: "return the argument plus two". This couldn't
+    // fail in QEMU, which notices such changes by itself.
+    CHECK(mprotect(memory, page, both | PROT_EXEC) == 0);
+    ((unsigned *)memory)[0] = 0xE2800002; // add r0, r0, #2
+    CHECK(syscall(SYS_CACHEFLUSH, memory, memory + 4, 0) == 0);
+    CHECK(((int (*)(int))memory)(40) == 42);
+    CHECK_ERROR(syscall(SYS_CACHEFLUSH, memory + 4, memory, 0), EINVAL);
+    CHECK_ERROR(syscall(SYS_CACHEFLUSH, 0, page, 0), EFAULT);
     CHECK(munmap(memory, 3 * page) == 0);
 
     int status = run(child_uses_protected_memory);

@@ -138,14 +138,14 @@ class Machine:
     def release_mouse(self, button):
         self.send_mouse({"type": "btn", "data": {"down": False, "button": button}})
 
-    def wait_for(self, expected):
+    def wait_for(self, expected, timeout=TIMEOUT_SECONDS):
         """Read serial output until `expected`, a string or a compiled regular
         expression, appears after the end of what the last call found. Returns the
         regular expression's match."""
         if isinstance(expected, str):
             expected = re.compile(re.escape(expected))
         pattern = re.compile(expected.pattern.encode())
-        deadline = time.monotonic() + TIMEOUT_SECONDS
+        deadline = time.monotonic() + timeout
         stdout = self.process.stdout
         while not (match := pattern.search(self.output, self.position)):
             remaining = deadline - time.monotonic()

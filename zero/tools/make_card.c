@@ -2,6 +2,7 @@
 // runs on your computer.
 //
 //   make_card create <image> <name on the card>=<file> ...
+//   make_card add <image> <name on the card>=<file> ...
 //   make_card print <image> <name on the card>
 
 #include <stdio.h>
@@ -92,7 +93,8 @@ int main(int argc, char **argv)
 {
     check(argc >= 3, "reading the arguments");
     int create = strcmp(argv[1], "create") == 0;
-    image = fopen(argv[2], create ? "wb+" : "rb");
+    int add = strcmp(argv[1], "add") == 0;
+    image = fopen(argv[2], create ? "wb+" : add ? "rb+" : "rb");
     check(image != NULL, argv[2]);
 
     if (create) {
@@ -108,7 +110,7 @@ int main(int argc, char **argv)
     static FATFS filesystem;
     check(f_mount(&filesystem, "", 1) == FR_OK, "mounting");
     for (int i = 3; i < argc; i++) {
-        if (create)
+        if (create || add)
             add_file(argv[i]);
         else
             print_file(argv[i]);
